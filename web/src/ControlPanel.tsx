@@ -18,7 +18,7 @@ export function ControlPanel({ settings, onCall, onChange, onReset }: Props) {
   }, [onCall]);
 
   return (
-    <section aria-label="Control panel">
+    <section className="controls" aria-label="Control panel">
       <h2>How Aria speaks</h2>
       <p>
         {onCall
@@ -46,6 +46,7 @@ export function ControlPanel({ settings, onCall, onChange, onReset }: Props) {
         {({ id, name }) => (
           <button
             type="button"
+            className="text-button"
             disabled={onCall}
             aria-label={playing === id ? `Stop ${name}` : `Preview ${name}`}
             onClick={() => (playing === id ? stop() : play(id, settings.speed))}
@@ -80,7 +81,7 @@ export function ControlPanel({ settings, onCall, onChange, onReset }: Props) {
         </small>
       </label>
 
-      <button type="button" onClick={onReset}>Reset to default</button>
+      <button type="button" className="text-button" onClick={onReset}>Reset to default</button>
     </section>
   );
 }
@@ -103,15 +104,17 @@ function Choices<Id extends string>({ label, options, value, onChange, children 
   return (
     <fieldset>
       <legend>{label}</legend>
-      {options.map((option) => (
-        <span key={option.id} className="choice">
-          <label>
-            <input type="radio" name={label} checked={option.id === value} onChange={() => onChange(option.id)} />
-            {option.name}
-          </label>
-          {children?.(option)}
-        </span>
-      ))}
+      <div className="choices">
+        {options.map((option) => (
+          <span key={option.id} className="choice">
+            <label>
+              <input type="radio" name={label} checked={option.id === value} onChange={() => onChange(option.id)} />
+              <span>{option.name}</span>
+            </label>
+            {children?.(option)}
+          </span>
+        ))}
+      </div>
     </fieldset>
   );
 }

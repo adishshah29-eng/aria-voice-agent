@@ -21,14 +21,14 @@ interface Props {
 }
 
 export function CallRecord({ details, onClose }: Props) {
-  if (!details) return <p>Saving the call...</p>;
+  if (!details) return <p className="record">Opening the call record...</p>;
   const { record, transcript, summaryState } = details;
   const { speed, tone, reply_length } = record.voice_settings;
   const waiting = summaryState === 'pending';
   const judged = (value: string) => (waiting ? 'Working it out...' : readable(value));
 
   return (
-    <section aria-label={`Record of ${record.call_id}`}>
+    <section className="record" aria-label={`Record of ${record.call_id}`}>
       <h2>{record.call_id}</h2>
       <p>
         {waiting && 'Writing the summary...'}
@@ -63,10 +63,13 @@ export function CallRecord({ details, onClose }: Props) {
       <QualityReport quality={details.quality} waiting={waiting} />
 
       <h3>Transcript</h3>
-      <ol className="transcript">
+      <ol className="saved">
         {transcript.map((entry, index) => (
           <li key={index}>
-            <time dateTime={entry.time}>{clock(entry.time)}</time> <Entry entry={entry} />
+            <time dateTime={entry.time}>{clock(entry.time)}</time>
+            <p>
+              <Entry entry={entry} />
+            </p>
           </li>
         ))}
       </ol>
@@ -75,7 +78,7 @@ export function CallRecord({ details, onClose }: Props) {
         <summary>Record as JSON</summary>
         <pre>{JSON.stringify(record, null, 2)}</pre>
       </details>
-      <button type="button" onClick={onClose}>Close record</button>
+      <button type="button" className="text-button" onClick={onClose}>Close record</button>
     </section>
   );
 }

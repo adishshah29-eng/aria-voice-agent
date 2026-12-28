@@ -8,6 +8,8 @@ export interface Player {
   stop: () => void;
   // Runs the callback once everything received so far has been heard.
   onceFinished: (callback: () => void) => void;
+  // How loud Aria is right now, from 0 to 1.
+  level: () => number;
   close: () => void;
 }
 
@@ -15,6 +17,10 @@ export interface Player {
 // is scheduled to start exactly when the previous one ends.
 export function createPlayer(): Player {
   const context = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE });
+  const meter = context.createAnalyser();
+  meter.fftSize = 512;
+  meter.connect(context.destination);
+  const heard = new Float32Array(meter.fftSize);
   const playing = new Set<AudioBufferSourceNode>();
   let nextStart = 0;
   let finished: (() => void) | null = null;
@@ -35,7 +41,7 @@ export function createPlayer(): Player {
 
       const source = context.createBufferSource();
       source.buffer = buffer;
-      source.connect(context.destination);
+      source.connect(meter);
       source.onended = () => {
         playing.delete(source);
         checkFinished();
@@ -57,6 +63,11 @@ export function createPlayer(): Player {
     onceFinished(callback) {
       finished = callback;
       checkFinished();
+    },
+    level() {
+      meter.getFloatTimeDomainData(heard);
+      const average = Math.sqrt(heard.reduce((sum, sample) => sum + sample * sample, 0) / heard.length);
+      return Math.min(1, average * 5); // Speech averages about 0.1 to 0.2.
     },
     close() {
       void context.close();

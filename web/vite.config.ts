@@ -3,6 +3,10 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    // Two pages: the shop at / and the call at /talk/.
+    rollupOptions: { input: ['web/index.html', 'web/talk/index.html'] },
+  },
   server: {
     port: 5173,
     strictPort: true,

@@ -1,12 +1,62 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Aria | Aura Skincare support</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aura Skincare | Face care for morning, noon and night</title>
+<meta name="description" content="Five skincare products for morning to night. Free shipping on orders of ₹499 or more. Order help by voice in English, Hindi and Hinglish.">
+<meta name="theme-color" content="#bdb8a9">
+<link rel="stylesheet" href="/src/home/home.css">
+</head>
+<body>
+<a class="skip" href="#shop">Skip to products</a>
+<canvas class="scene" aria-hidden="true"></canvas>
+<header class="bar">
+  <a class="logo" href="#top">Aura</a>
+  <nav aria-label="Main"><a href="#shop">Products</a><a href="#help">Delivery and returns</a><a class="call" href="/talk/">Talk to Aria</a></nav>
+</header>
+<main id="top">
+  <section class="shot first"><div class="copy">
+    <h1>Skincare for the whole day</h1>
+    <p>Five products, from the morning wash to the night cream. Shipping is free on orders of ₹499 or more.</p>
+    <div class="acts"><a class="btn" href="#shop">See the products</a><a class="btn line" href="/talk/">Talk to Aria</a></div>
+  </div></section>
+  <section class="shot" id="wash"><div class="copy"><h2>Green Tea Face Wash</h2><p>Start here. One pump, a little water, then rinse.</p><p class="buy"><b>₹850</b> with the toner</p></div></section>
+  <section class="shot" id="serum"><div class="copy"><h2>Vitamin C Serum</h2><p>A few drops on a dry face, before sunscreen.</p><p class="buy"><b>₹699</b> for 30 ml</p></div></section>
+  <section class="shot" id="sunscreen"><div class="copy"><h2>Hydrating Sunscreen SPF 50</h2><p>For the hours when the sun is right above you.</p><p class="buy"><b>₹499</b> with free shipping</p></div></section>
+  <section class="shot" id="toner"><div class="copy"><h2>Rose Toner</h2><p>Home again. Wash the day off, then tone. It comes in a glass bottle.</p><p class="buy"><b>₹450</b></p></div></section>
+  <section class="shot" id="cream"><div class="copy"><h2>Night Repair Cream</h2><p>The last thing you put on before the lights go out.</p><p class="buy"><b>₹1,250</b></p></div></section>
+  <section class="shot" id="aria"><div class="copy"><h2>Need help? Just talk.</h2><p>Aria answers our calls in English, Hindi and Hinglish. Ask her where your order is, or cancel it while we are still packing.</p><div class="acts"><a class="btn" href="/talk/">Talk to Aria</a></div></div></section>
+
+  <section class="page shop" id="shop"><div class="wrap">
+    <h2>Products</h2>
+    <ul>
+      <li><a href="#wash"><span class="when">Morning</span><h3>Green Tea Face Wash + Toner</h3><span class="cost">₹850</span></a></li>
+      <li><a href="#serum"><span class="when">Morning</span><h3>Vitamin C Serum <small>30 ml</small></h3><span class="cost">₹699</span></a></li>
+      <li><a href="#sunscreen"><span class="when">Daytime</span><h3>Hydrating Sunscreen <small>SPF 50</small></h3><span class="cost">₹499</span></a></li>
+      <li><a href="#toner"><span class="when">Evening</span><h3>Rose Toner <small>Glass bottle</small></h3><span class="cost">₹450</span></a></li>
+      <li><a href="#cream"><span class="when">Night</span><h3>Night Repair Cream</h3><span class="cost">₹1,250</span></a></li>
+      <li><a href="#top"><span class="when">To give</span><h3>Skincare Gift Box</h3><span class="cost">₹2,799</span></a></li>
+    </ul>
+  </div></section>
+
+  <section class="page help" id="help"><div class="wrap">
+    <h2>Delivery and returns</h2>
+    <div class="rules">
+      <div><h3>Delivery</h3><p>Orders arrive in 3 to 5 business days. Shipping is free from ₹499, and ₹50 below that.</p></div>
+      <div><h3>Cash on Delivery</h3><p>Available on orders up to ₹2,500. Pay by cash or UPI at your door.</p></div>
+      <div><h3>Cancelling</h3><p>You can cancel while we are still packing. Once it has shipped, you can refuse it at the door.</p></div>
+      <div><h3>Returns</h3><p>Send it back within 7 days of delivery, unopened, unused and in its original packaging.</p></div>
+      <div><h3>Arrived damaged?</h3><p>Tell us within 48 hours and share photos. A person on our team will arrange a replacement.</p></div>
+      <div class="ask"><p>Something else about your order?</p><a class="btn" href="/talk/">Talk to Aria</a></div>
+    </div>
+  </div></section>
+</main>
+<footer><div class="wrap"><a class="logo" href="#top">Aura</a><p>A demo brand, made for a voice agent project.</p></div></footer>
+<div class="peek" aria-hidden="true"><img src="/pictures/small/wash.webp" alt="" loading="lazy"><img src="/pictures/small/serum.webp" alt="" loading="lazy"><img src="/pictures/small/sunscreen.webp" alt="" loading="lazy"><img src="/pictures/small/toner.webp" alt="" loading="lazy"><img src="/pictures/small/cream.webp" alt="" loading="lazy"><img src="/pictures/small/gift.webp" alt="" loading="lazy"></div>
+<nav class="day" aria-label="Time of day">
+  <time>5:50 am</time>
+  <div><a href="#top">Sunrise</a><a href="#wash">Wash</a><a href="#serum">Serum</a><a href="#sunscreen">Sunscreen</a><a href="#toner">Toner</a><a href="#cream">Cream</a><i></i></div>
+</nav>
+<script type="module" src="/src/home/home.ts"></script>
+</body>
 </html>

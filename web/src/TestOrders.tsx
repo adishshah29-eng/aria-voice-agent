@@ -8,7 +8,7 @@ interface Props {
 
 export function TestOrders({ orders, error, onReset }: Props) {
   return (
-    <section aria-label="Test helper">
+    <section className="orders" aria-label="Test helper">
       <h2>Orders to test with</h2>
       <p>Aria asks for the order ID and the last 4 digits of the phone number.</p>
       {error && <p role="alert">{error}</p>}
@@ -40,7 +40,7 @@ export function TestOrders({ orders, error, onReset }: Props) {
           </tbody>
         </table>
       </div>
-      <button type="button" onClick={onReset}>Reset demo data</button>
+      <button type="button" className="text-button" onClick={onReset}>Reset demo data</button>
     </section>
   );
 }

@@ -10,7 +10,7 @@ interface Props {
 
 export function CallHistory({ calls, error, openId, onOpen }: Props) {
   return (
-    <section aria-label="Call history">
+    <section className="history" aria-label="Call history">
       <h2>Past calls</h2>
       {error && <p role="alert">{error}</p>}
       {calls.length === 0 && !error && <p>Finished calls will appear here.</p>}

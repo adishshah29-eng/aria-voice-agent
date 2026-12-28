@@ -182,7 +182,9 @@ export function useCall(settings: Settings, onOrders: (orders: Order[]) => void,
   // Release the microphone if the page component goes away.
   useEffect(() => release, []);
 
-  return { status, lines, handoff, notice, muted, error, start, end };
+  const voiceLevel = () => active.current?.player.level() ?? 0;
+
+  return { status, lines, handoff, notice, muted, error, start, end, voiceLevel };
 }
 
 function tell(socket: WebSocket, message: ClientMessage) {

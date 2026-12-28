@@ -8,7 +8,7 @@ interface Props {
 // How well Aria handled the call, with her own words as evidence for every lost mark.
 export function QualityReport({ quality, waiting }: Props) {
   return (
-    <section aria-label="Call quality">
+    <section className="quality" aria-label="Call quality">
       <h3>Call quality{quality && `: ${quality.total}/100`}</h3>
       {waiting && <p>Checking the call...</p>}
       {!waiting && !quality && <p>This call was not scored.</p>}
