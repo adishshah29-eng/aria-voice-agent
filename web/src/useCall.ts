@@ -1,44 +1,57 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ClientMessage, ServerMessage } from '../../shared/types.ts';
+import type { CallStatus, ClientMessage, ServerMessage } from '../../shared/types.ts';
 import { microphoneErrorMessage, openMicrophone, type Microphone } from './microphone.ts';
+import { createPlayer, type Player } from './player.ts';
 
-export type CallStatus = 'idle' | 'connecting' | 'listening';
+export type PageStatus = 'idle' | 'connecting' | CallStatus;
 
 export interface TranscriptLine {
-  turn: number;
+  id: string;
+  speaker: 'customer' | 'aria';
   text: string;
-  final: boolean;
   time: string;
+  interim?: boolean; // The customer is still talking.
+  interrupted?: boolean; // The customer cut Aria off here.
+  responseMs?: number | null;
 }
 
 interface ActiveCall {
+  player: Player;
   microphone?: Microphone;
   socket?: WebSocket;
 }
 
-// Owns one call at a time: the microphone, the server connection and the transcript.
+// Owns one call at a time: the microphone, Aria's voice, the server connection and the transcript.
 export function useCall() {
-  const [status, setStatus] = useState<CallStatus>('idle');
+  const [status, setStatus] = useState<PageStatus>('idle');
   const [lines, setLines] = useState<TranscriptLine[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The current call. Events from any older call are ignored.
   const active = useRef<ActiveCall | null>(null);
 
-  function finish(message?: string) {
+  function release() {
     const call = active.current;
     active.current = null;
     call?.microphone?.stop();
+    call?.player.close();
     call?.socket?.close();
+  }
+
+  function finish(message?: string) {
+    release();
     setStatus('idle');
     if (message) setError(message);
   }
 
   async function start() {
     if (active.current) return;
-    const call: ActiveCall = {};
+    // Browsers only allow sound that starts from a click, so the player is made here.
+    const call: ActiveCall = { player: createPlayer() };
     active.current = call;
     setStatus('connecting');
     setLines([]);
+    setNotice(null);
     setError(null);
 
     let ready = false;
@@ -56,18 +69,46 @@ export function useCall() {
 
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
     const socket = new WebSocket(`${protocol}://${location.host}/ws/call`);
+    socket.binaryType = 'arraybuffer';
     call.socket = socket;
 
-    socket.onmessage = (event: MessageEvent<string>) => {
+    socket.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
       if (active.current !== call) return;
+      if (typeof event.data !== 'string') {
+        call.player.play(event.data);
+        return;
+      }
       const message = JSON.parse(event.data) as ServerMessage;
-      if (message.type === 'ready') {
-        ready = true;
-        setStatus('listening');
-      } else if (message.type === 'customer') {
-        setLines((current) => updateLines(current, message.turn, message.text, message.final));
-      } else {
-        finish(message.message);
+      switch (message.type) {
+        case 'ready':
+          ready = true;
+          break;
+        case 'status':
+          setStatus(message.status);
+          break;
+        case 'customer': {
+          const { turn, text, final } = message;
+          setLines((current) => updateLines(current, { id: `customer-${turn}`, speaker: 'customer', text, interim: !final }));
+          break;
+        }
+        case 'aria': {
+          const { reply, text, responseMs, interrupted } = message;
+          setLines((current) => updateLines(current, { id: `aria-${reply}`, speaker: 'aria', text, responseMs, interrupted }));
+          break;
+        }
+        case 'reply-sent':
+          call.player.onceFinished(() => tell(socket, { type: 'played', reply: message.reply }));
+          break;
+        case 'stop-audio':
+          call.player.stop();
+          break;
+        case 'ended':
+          setNotice(message.message);
+          finish();
+          break;
+        case 'error':
+          finish(message.message);
+          break;
       }
     };
     socket.onclose = () => {
@@ -77,27 +118,24 @@ export function useCall() {
 
   function end() {
     const socket = active.current?.socket;
-    const message: ClientMessage = { type: 'end' };
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+    if (socket) tell(socket, { type: 'end' });
     finish();
   }
 
   // Release the microphone if the page component goes away.
-  useEffect(
-    () => () => {
-      active.current?.microphone?.stop();
-      active.current?.socket?.close();
-      active.current = null;
-    },
-    [],
-  );
+  useEffect(() => release, []);
 
-  return { status, lines, error, start, end };
+  return { status, lines, notice, error, start, end };
 }
 
-// Updates the line for this turn, or adds one if the turn is new.
-function updateLines(lines: TranscriptLine[], turn: number, text: string, final: boolean) {
-  const existing = lines.find((line) => line.turn === turn);
-  if (existing) return lines.map((line) => (line === existing ? { ...line, text, final } : line));
-  return [...lines, { turn, text, final, time: new Date().toLocaleTimeString() }];
+function tell(socket: WebSocket, message: ClientMessage) {
+  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+
+// Updates the line with this id, or adds it if it is new.
+function updateLines(lines: TranscriptLine[], update: Omit<TranscriptLine, 'time'>): TranscriptLine[] {
+  if (lines.some((line) => line.id === update.id)) {
+    return lines.map((line) => (line.id === update.id ? { ...line, ...update } : line));
+  }
+  return [...lines, { ...update, time: new Date().toLocaleTimeString() }];
 }

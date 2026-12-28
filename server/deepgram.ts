@@ -5,7 +5,10 @@ const CONNECT_TIMEOUT_MS = 8000;
 
 interface TranscriberEvents {
   onReady: () => void;
-  onTurn: (turn: number, text: string, final: boolean) => void;
+  // The customer started talking. Background noise does not trigger this.
+  onSpeechStart: () => void;
+  // `silenceMs` is how long ago the customer said their last word.
+  onTurn: (turn: number, text: string, final: boolean, silenceMs: number) => void;
   onError: (reason: string) => void;
 }
 
@@ -21,6 +24,9 @@ export function openTranscriber(events: TranscriberEvents): Transcriber {
     model: 'flux-general-multi',
     encoding: 'linear16',
     sample_rate: String(MIC_SAMPLE_RATE),
+    // How sure Deepgram must be that the customer has finished (default 0.7).
+    // Lower replies sooner but cuts in more often.
+    eot_threshold: '0.5',
   });
   for (const language of ['en', 'hi']) params.append('language_hint', language);
   for (const term of ['Aria', 'Aura Skincare', 'ORD']) params.append('keyterm', term);
@@ -39,6 +45,9 @@ export function openTranscriber(events: TranscriberEvents): Transcriber {
     events.onError(reason);
   };
 
+  let audioBytes = 0;
+  let speakingTurn = -1;
+
   socket.on('open', () => {
     if (!finished) events.onReady();
   });
@@ -46,7 +55,17 @@ export function openTranscriber(events: TranscriberEvents): Transcriber {
     if (finished) return;
     const message = JSON.parse(data.toString());
     if (message.type === 'TurnInfo' && message.transcript) {
-      events.onTurn(message.turn_index, message.transcript, message.event === 'EndOfTurn');
+      // Deepgram's own StartOfTurn event can arrive before there are any words,
+      // so the first words of a turn are what count as the customer speaking.
+      if (message.turn_index !== speakingTurn) {
+        speakingTurn = message.turn_index;
+        events.onSpeechStart();
+      }
+      // Word times count from the start of the audio, so compare them with how much we have sent.
+      const sentSeconds = audioBytes / 2 / MIC_SAMPLE_RATE;
+      const lastWordEnd = message.words?.at(-1)?.end ?? sentSeconds;
+      const silenceMs = Math.max(0, Math.round((sentSeconds - lastWordEnd) * 1000));
+      events.onTurn(message.turn_index, message.transcript, message.event === 'EndOfTurn', silenceMs);
     } else if (message.type === 'Error') {
       fail(`${message.code}: ${message.description}`);
     }
@@ -56,7 +75,9 @@ export function openTranscriber(events: TranscriberEvents): Transcriber {
 
   return {
     sendAudio: (pcm) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(pcm);
+      if (socket.readyState !== WebSocket.OPEN) return;
+      audioBytes += pcm.length;
+      socket.send(pcm);
     },
     close: () => {
       finished = true;
