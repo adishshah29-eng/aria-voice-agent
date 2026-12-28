@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { Settings } from '../../shared/settings.ts';
 import type { CallStatus, ClientMessage, Handoff, Order, ServerMessage } from '../../shared/types.ts';
 import { microphoneErrorMessage, openMicrophone, type Microphone } from './microphone.ts';
 import { createPlayer, type Player } from './player.ts';
@@ -21,8 +22,11 @@ interface ActiveCall {
   socket?: WebSocket;
 }
 
+// Waits for typing or dragging to pause before sending new settings.
+const SETTINGS_DELAY_MS = 300;
+
 // Owns one call at a time: the microphone, Aria's voice, the server connection and the transcript.
-export function useCall(onOrders: (orders: Order[]) => void) {
+export function useCall(settings: Settings, onOrders: (orders: Order[]) => void) {
   const [status, setStatus] = useState<PageStatus>('idle');
   const [lines, setLines] = useState<TranscriptLine[]>([]);
   const [handoff, setHandoff] = useState<Handoff | null>(null);
@@ -30,6 +34,17 @@ export function useCall(onOrders: (orders: Order[]) => void) {
   const [error, setError] = useState<string | null>(null);
   // The current call. Events from any older call are ignored.
   const active = useRef<ActiveCall | null>(null);
+  const latestSettings = useRef(settings);
+
+  // Changes made during a call apply from Aria's next reply.
+  useEffect(() => {
+    latestSettings.current = settings;
+    const timer = setTimeout(() => {
+      const socket = active.current?.socket;
+      if (socket) tell(socket, { type: 'settings', settings });
+    }, SETTINGS_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [settings]);
 
   function release() {
     const call = active.current;
@@ -74,6 +89,7 @@ export function useCall(onOrders: (orders: Order[]) => void) {
     socket.binaryType = 'arraybuffer';
     call.socket = socket;
 
+    socket.onopen = () => tell(socket, { type: 'settings', settings: latestSettings.current });
     socket.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
       if (active.current !== call) return;
       if (typeof event.data !== 'string') {

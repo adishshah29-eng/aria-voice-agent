@@ -1,5 +1,7 @@
 // Types used by both the server and the browser.
 
+import type { Settings } from './settings.ts';
+
 export interface HealthResponse {
   ok: boolean;
   // Whether each provider has a key set. Never the key itself.
@@ -38,6 +40,8 @@ export type CallStatus = 'listening' | 'thinking' | 'speaking';
 
 // Messages the browser sends as JSON.
 export type ClientMessage =
+  // Sent when the call opens and whenever the control panel changes.
+  | { type: 'settings'; settings: Settings }
   | { type: 'end' }
   // The customer has now heard all of this reply.
   | { type: 'played'; reply: number };

@@ -4,7 +4,9 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import type { HealthResponse } from '../shared/types.ts';
 import { handleCall, refuseCall } from './call.ts';
+import { cleanSettings } from '../shared/settings.ts';
 import { listOrders, resetOrders } from './orders.ts';
+import { previewVoice } from './preview.ts';
 
 // Gemini's free plan allows 15 replies a minute, which is about three busy calls.
 const MAX_CALLS = 3;
@@ -28,6 +30,17 @@ app.get('/api/orders', (_req, res) => void res.json(listOrders()));
 app.post('/api/orders/reset', (_req, res) => {
   resetOrders();
   res.json(listOrders());
+});
+
+// A short sample of a voice at the chosen speed.
+app.get('/api/voice-preview', async (req, res) => {
+  try {
+    const wav = await previewVoice(cleanSettings({ voice: req.query.voice, speed: Number(req.query.speed) }));
+    res.type('audio/wav').send(wav);
+  } catch (error) {
+    console.error('Voice preview failed:', error);
+    res.sendStatus(502);
+  }
 });
 
 // In production this server also serves the built web app.

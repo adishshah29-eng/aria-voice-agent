@@ -1,4 +1,4 @@
-import { synthesize } from './sarvam.ts';
+import { synthesize, type SpeechStyle } from './sarvam.ts';
 
 interface SpeechEvents {
   onFirstSentence: () => void; // The first sentence has been written.
@@ -8,24 +8,36 @@ interface SpeechEvents {
 
 // Speaks text while it is still being written, one sentence at a time.
 // Each sentence is sent to Sarvam straight away, but played strictly in order.
-export async function speak(text: AsyncIterable<string>, signal: AbortSignal, events: SpeechEvents) {
+export async function speak(
+  text: AsyncIterable<string>,
+  style: SpeechStyle,
+  signal: AbortSignal,
+  events: SpeechEvents,
+) {
   let playing: Promise<void> | undefined;
   for await (const sentence of splitSentences(text)) {
     if (!playing) events.onFirstSentence();
-    const audio = synthesize(sentence, signal);
+    const speech = () => synthesize(sentence, style, signal);
+    const audio = speech();
     audio.catch(() => {}); // Reported below, when it is this sentence's turn.
-    playing = (playing ?? Promise.resolve()).then(async () => play(sentence, await audio, signal, events));
+    playing = (playing ?? Promise.resolve()).then(async () => play(sentence, await audio, speech, signal, events));
     playing.catch(() => {});
   }
   await playing;
 }
 
-async function play(sentence: string, audio: ReadableStream<Uint8Array>, signal: AbortSignal, events: SpeechEvents) {
+async function play(
+  sentence: string,
+  audio: ReadableStream<Uint8Array>,
+  tryAgain: () => Promise<ReadableStream<Uint8Array>>,
+  signal: AbortSignal,
+  events: SpeechEvents,
+) {
   events.onSentence(sentence);
   if (await sendAudio(audio, signal, events)) return;
   // Without this check, a sentence with no audio would be skipped silently.
   console.error('Sarvam sent no audio, trying once more:', sentence);
-  await sendAudio(await synthesize(sentence, signal), signal, events);
+  await sendAudio(await tryAgain(), signal, events);
 }
 
 // Returns whether there was any audio.

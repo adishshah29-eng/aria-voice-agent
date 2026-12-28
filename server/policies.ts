@@ -8,7 +8,7 @@ export const POLICIES = `- Shipping: free on orders of 499 rupees or more, other
 - Damaged items: must be reported within 48 hours of delivery, with photos, to get a replacement.
 - Cancellation: only while the order is in Processing. Once it is Shipped or Out for Delivery it cannot be cancelled, but the customer may refuse it at the door.
 - Cash on Delivery: available for orders up to 2,500 rupees. The customer can pay by cash or UPI at the door.
-- Discounts: there are no offers to share right now.
+- Discounts: share only an offer written in the manager's instructions. If there is none, say there are no offers right now.
 - Skin or health problems: never give medical advice. Suggest seeing a doctor.`;
 
 // Date rules are worked out here, because AI models make mistakes with dates.

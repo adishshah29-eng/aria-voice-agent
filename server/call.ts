@@ -1,8 +1,9 @@
 import { WebSocket } from 'ws';
+import { cleanSettings, DEFAULT_SETTINGS } from '../shared/settings.ts';
 import { VOICE_SAMPLE_RATE, type ClientMessage, type ServerMessage } from '../shared/types.ts';
 import { openTranscriber } from './deepgram.ts';
 import { streamReply, warmUpGemini, type Message } from './gemini.ts';
-import { checkInLine, farewellLine, goodbyeLine, GREETING, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, SYSTEM_PROMPT, workingLine } from './persona.ts';
+import { checkInLine, farewellLine, goodbyeLine, GREETINGS, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, speaksHindi, systemPrompt, workingLine } from './persona.ts';
 import { listOrders } from './orders.ts';
 import { warmUpSarvam } from './sarvam.ts';
 import { speak } from './speech.ts';
@@ -39,6 +40,10 @@ export function refuseCall(browser: WebSocket) {
 // Runs one call: one browser connection from Start Call to End Call.
 export function handleCall(browser: WebSocket) {
   const history: Message[] = [];
+  let settings = DEFAULT_SETTINGS; // The latest from the control panel.
+  let settingsReceived = false;
+  let transcriberReady = false;
+  let greeted = false;
   let lastCustomerText = ''; // Decides which language Aria uses.
   let current: Reply | null = null; // What Aria is thinking about or saying now.
   let replyCount = 0;
@@ -48,6 +53,8 @@ export function handleCall(browser: WebSocket) {
   const send = (message: ServerMessage) => {
     if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify(message));
   };
+
+  const inHindi = () => speaksHindi(lastCustomerText, settings.language);
 
   const tools = createTools({
     onOrdersChanged: () => send({ type: 'orders', orders: listOrders() }),
@@ -83,7 +90,7 @@ export function handleCall(browser: WebSocket) {
     };
     current = reply;
     try {
-      await speak(write(reply), reply.stop.signal, {
+      await speak(write(reply), settings, reply.stop.signal, {
         onFirstSentence: () => (reply.firstSentenceAt = Date.now()),
         onSentence: (sentence) => reply.sentences.push({ text: sentence, startsAtByte: reply.audioBytes }),
         onAudio: (pcm) => {
@@ -112,7 +119,7 @@ export function handleCall(browser: WebSocket) {
       if (current !== reply) return;
       // Gemini occasionally writes nothing. Never leave the customer in silence.
       if (reply.audioBytes === 0) {
-        const fallback = reply.endsCall ? farewellLine(lastCustomerText) : repeatLine(lastCustomerText);
+        const fallback = reply.endsCall ? farewellLine(inHindi()) : repeatLine(inHindi());
         return void say(line(fallback), customerStoppedAt, reply.endsCall);
       }
       send({ type: 'reply-sent', reply: reply.id });
@@ -163,15 +170,23 @@ export function handleCall(browser: WebSocket) {
 
   // First silence: check in once. Second silence in a row: say goodbye.
   function onSilence() {
-    if (checkedIn) return void say(line(goodbyeLine(lastCustomerText)), null, 'silence');
+    if (checkedIn) return void say(line(goodbyeLine(inHindi())), null, 'silence');
     checkedIn = true;
-    void say(line(checkInLine(lastCustomerText)), null);
+    void say(line(checkInLine(inHindi())), null);
+  }
+
+  // Waits for the settings too, so even the greeting uses the chosen voice.
+  function greet() {
+    if (greeted || !settingsReceived || !transcriberReady) return;
+    greeted = true;
+    send({ type: 'ready' });
+    void say(line(GREETINGS[settings.language]), null);
   }
 
   const transcriber = openTranscriber({
     onReady: () => {
-      send({ type: 'ready' });
-      void say(line(GREETING), null);
+      transcriberReady = true;
+      greet();
     },
     onSpeechStart: () => {
       checkedIn = false;
@@ -186,16 +201,17 @@ export function handleCall(browser: WebSocket) {
       history.push({ role: 'user', parts: [{ text }] });
       tools.onCustomerTurn(text);
       send({ type: 'status', status: 'thinking' });
+      const replySettings = settings; // A change halfway through waits for the next reply.
       void say(
         (reply) =>
           streamReply({
-            systemPrompt: SYSTEM_PROMPT,
+            systemPrompt: systemPrompt(replySettings),
             history,
-            note: () => `${languageNote(lastCustomerText)} ${tools.hint()}`,
+            note: () => `${languageNote(lastCustomerText, replySettings)} ${tools.hint()}`,
             tools: tools.declarations,
             runTool: tools.run,
-            workingLine: workingLine(lastCustomerText, reply.id),
-            fallbackLine: repeatLine(lastCustomerText),
+            workingLine: workingLine(inHindi(), reply.id),
+            fallbackLine: repeatLine(inHindi()),
             onEndCall: () => (reply.endsCall = 'goodbye'),
             signal: reply.stop.signal,
           }),
@@ -226,6 +242,11 @@ export function handleCall(browser: WebSocket) {
       message = JSON.parse(data.toString());
     } catch {
       return; // Ignore anything that is not valid JSON.
+    }
+    if (message?.type === 'settings') {
+      settings = cleanSettings(message.settings);
+      settingsReceived = true;
+      greet();
     }
     if (message?.type === 'end') browser.close();
     if (message?.type === 'played') onPlayed(message.reply);

@@ -1,6 +1,8 @@
+import { ControlPanel } from './ControlPanel.tsx';
 import { TestOrders } from './TestOrders.tsx';
 import { useOrders } from './useOrders.ts';
 import { useCall, type PageStatus } from './useCall.ts';
+import { useSettings } from './useSettings.ts';
 
 const STATUS_LABELS: Record<PageStatus, string> = {
   idle: 'Not on a call',
@@ -12,7 +14,8 @@ const STATUS_LABELS: Record<PageStatus, string> = {
 
 export function App() {
   const { orders, ordersError, setOrders, reset } = useOrders();
-  const { status, lines, handoff, notice, error, start, end } = useCall(setOrders);
+  const { settings, change, reset: resetSettings } = useSettings();
+  const { status, lines, handoff, notice, error, start, end } = useCall(settings, setOrders);
 
   return (
     <main>
@@ -41,6 +44,8 @@ export function App() {
           </dl>
         </section>
       )}
+
+      <ControlPanel settings={settings} onCall={status !== 'idle'} onChange={change} onReset={resetSettings} />
 
       <h2>Transcript</h2>
       {lines.length === 0 && <p>Your conversation with Aria will appear here.</p>}

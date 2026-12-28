@@ -1,5 +1,8 @@
 import { VOICE_SAMPLE_RATE } from '../shared/types.ts';
-import { speechLanguage, VOICE } from './persona.ts';
+import type { Settings } from '../shared/settings.ts';
+import { speechLanguage } from './persona.ts';
+
+export type SpeechStyle = Pick<Settings, 'voice' | 'speed'>;
 
 const START_TIMEOUT_MS = 6000;
 
@@ -11,7 +14,11 @@ export function warmUpSarvam() {
 }
 
 // Asks Sarvam to speak one sentence. The audio streams in as it is generated.
-export async function synthesize(text: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+export async function synthesize(
+  text: string,
+  { voice, speed }: SpeechStyle,
+  signal: AbortSignal,
+): Promise<ReadableStream<Uint8Array>> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Error('Sarvam timed out')), START_TIMEOUT_MS);
   try {
@@ -25,7 +32,8 @@ export async function synthesize(text: string, signal: AbortSignal): Promise<Rea
         text,
         language_code: speechLanguage(text),
         model: 'bulbul:v4-flash',
-        speaker: VOICE,
+        speaker: voice,
+        pace: speed, // Changes the speed without changing the pitch.
         speech_sample_rate: VOICE_SAMPLE_RATE,
         output_audio_codec: 'linear16',
       }),

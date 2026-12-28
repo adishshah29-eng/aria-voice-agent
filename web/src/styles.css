@@ -36,3 +36,15 @@ td {
   padding: 0.25rem 1rem 0.25rem 0;
   text-align: left;
 }
+
+.field {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 30rem;
+  margin: 1rem 0;
+}
+
+.choice {
+  display: inline-block;
+  margin-right: 1rem;
+}
