@@ -1,5 +1,6 @@
-import type { CallDetails, CallRecord, TranscriptEntry } from '../shared/types.ts';
+import type { CallDetails, CallRecord, QualityScore, TranscriptEntry } from '../shared/types.ts';
 import type { Settings } from '../shared/settings.ts';
+import { scoreCall } from './quality.ts';
 import { saveCall } from './store.ts';
 import { summarizeCall, type CallSummary } from './summary.ts';
 
@@ -11,23 +12,32 @@ export interface FinishedCall {
   settings: Settings;
 }
 
-// Saves the call straight away, then adds the summary, so a failed summary
-// never loses the call itself.
+// Saves the call straight away, then adds the summary and score, so if those
+// fail the call itself is never lost.
 export async function recordCall(id: number, call: FinishedCall) {
   const base = { startedAt: new Date(call.startedAt).toISOString(), endedAt: new Date().toISOString() };
-  const details = (summary: CallSummary | null, summaryState: CallDetails['summaryState']): CallDetails => ({
+  const details = (
+    summaryState: CallDetails['summaryState'],
+    summary: CallSummary | null = null,
+    quality: QualityScore | null = null,
+  ): CallDetails => ({
     ...base,
     summaryState,
     record: buildRecord(id, call, summary),
+    quality,
     transcript: call.transcript,
   });
 
-  await saveCall(id, details(null, 'pending'));
-  const summary = await summarizeCall(call.transcript).catch((error) => {
-    console.error(`CALL ${id} could not be summarized:`, error);
+  await saveCall(id, details('pending'));
+  const orNull = (step: string) => (error: unknown) => {
+    console.error(`CALL ${id} could not be ${step}:`, error);
     return null;
-  });
-  await saveCall(id, details(summary, summary ? 'ready' : 'failed'));
+  };
+  const [summary, quality] = await Promise.all([
+    summarizeCall(call.transcript).catch(orNull('summarized')),
+    scoreCall(call.transcript, call.settings.instructions).catch(orNull('scored')),
+  ]);
+  await saveCall(id, details(summary ? 'ready' : 'failed', summary, quality));
 }
 
 // Facts come from our own code. Only the judgement calls come from Gemini.

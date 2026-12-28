@@ -53,12 +53,31 @@ export interface CallRecord {
   call_summary: string;
 }
 
+// Something Aria got wrong, with her own words as evidence.
+export interface Mistake {
+  type: 'accuracy' | 'policy';
+  serious: boolean;
+  entry: number; // Which transcript entry it was in.
+  quote: string;
+  reason: string;
+  marksLost: number;
+}
+
+// Accuracy and policy are worth 50 marks each.
+export interface QualityScore {
+  total: number;
+  accuracy: number;
+  policy: number;
+  mistakes: Mistake[];
+}
+
 export interface CallDetails {
   startedAt: string;
   endedAt: string;
   // The summary is written after the call ends, so it arrives a little later.
   summaryState: 'pending' | 'ready' | 'failed';
   record: CallRecord;
+  quality?: QualityScore | null; // Empty if the call could not be scored.
   transcript: TranscriptEntry[];
 }
 

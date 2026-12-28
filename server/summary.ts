@@ -43,11 +43,12 @@ export async function summarizeCall(transcript: TranscriptEntry[]): Promise<Call
   return (await askForJson(PROMPT, transcriptText(transcript), SCHEMA)) as CallSummary;
 }
 
-function transcriptText(transcript: TranscriptEntry[]) {
+// Numbered lines, so the quality check can point to one.
+export function transcriptText(transcript: TranscriptEntry[]) {
   return transcript
-    .map((entry) => {
-      if (entry.speaker === 'tool') return `[${entry.tool} returned ${JSON.stringify(entry.result)}]`;
-      return `${entry.speaker === 'aria' ? 'Aria' : 'Customer'}: ${entry.text}`;
+    .map((entry, index) => {
+      if (entry.speaker === 'tool') return `${index}. [${entry.tool} returned ${JSON.stringify(entry.result)}]`;
+      return `${index}. ${entry.speaker === 'aria' ? 'Aria' : 'Customer'}: ${entry.text}`;
     })
     .join('\n');
 }

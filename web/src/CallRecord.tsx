@@ -1,4 +1,5 @@
 import type { CallDetails, TranscriptEntry } from '../../shared/types.ts';
+import { QualityReport } from './QualityReport.tsx';
 
 const TOOL_NAMES: Record<string, string> = {
   get_order_details: 'Looked up an order',
@@ -58,6 +59,8 @@ export function CallRecord({ details, onClose }: Props) {
           {speed}x, {tone}, {reply_length} replies
         </dd>
       </dl>
+
+      <QualityReport quality={details.quality} waiting={waiting} />
 
       <h3>Transcript</h3>
       <ol className="transcript">

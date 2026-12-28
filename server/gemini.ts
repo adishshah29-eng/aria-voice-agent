@@ -172,12 +172,15 @@ async function request(model: string, body: string, signal: AbortSignal): Promis
 const JSON_TIMEOUT_MS = 12_000;
 
 // Asks for one complete answer in a fixed format. Used after a call, when a
-// few seconds do not matter, so the backup is only tried if the main model fails.
+// few seconds do not matter, so the second model is only tried if the first fails.
+// 3.5 goes first here: it judged calls better in testing, and each model has its
+// own limit, so this leaves the main model free for live conversations.
 export async function askForJson(instructions: string, input: string, schema: object): Promise<unknown> {
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: instructions }] },
     contents: [{ role: 'user', parts: [{ text: input }] }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: schema },
+    // Temperature 0 keeps the answer as steady as possible for the same call.
+    generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0 },
   });
   const ask = async (model: string) => {
     const response = await fetch(`${API}/${model}:generateContent`, {
@@ -191,9 +194,9 @@ export async function askForJson(instructions: string, input: string, schema: ob
     return JSON.parse(parts.filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
   };
   try {
-    return await ask(MAIN_MODEL);
+    return await ask(BACKUP_MODEL);
   } catch (error) {
-    console.error('Trying the backup model:', error);
-    return ask(BACKUP_MODEL);
+    console.error('Trying the other model:', error);
+    return ask(MAIN_MODEL);
   }
 }

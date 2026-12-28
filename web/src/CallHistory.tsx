@@ -24,10 +24,11 @@ export function CallHistory({ calls, error, openId, onOpen }: Props) {
                 <th>Customer wanted</th>
                 <th>Order</th>
                 <th>Result</th>
+                <th>Quality</th>
               </tr>
             </thead>
             <tbody>
-              {calls.map(({ id, startedAt, record }) => (
+              {calls.map(({ id, startedAt, record, quality }) => (
                 <tr key={id}>
                   <td>
                     <button type="button" aria-pressed={id === openId} onClick={() => onOpen(id)}>
@@ -38,6 +39,7 @@ export function CallHistory({ calls, error, openId, onOpen }: Props) {
                   <td>{readable(record.customer_intent)}</td>
                   <td>{record.order_id ?? 'None'}</td>
                   <td>{readable(record.resolution_status)}</td>
+                  <td>{quality ? `${quality.total}/100` : 'Not scored'}</td>
                 </tr>
               ))}
             </tbody>
