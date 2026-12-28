@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+
+# Personal planning notes, the confidential brief and local tool settings
+PLAN.md
+*.pdf
+.claude/
