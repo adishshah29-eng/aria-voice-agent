@@ -2,6 +2,8 @@ import { WebSocket } from 'ws';
 import { MIC_SAMPLE_RATE } from '../shared/types.ts';
 
 const CONNECT_TIMEOUT_MS = 8000;
+// How long a pause must be before we accept a message that is already complete.
+const COMPLETE_AFTER_MS = 500;
 
 interface TranscriberEvents {
   onReady: () => void;
@@ -9,6 +11,9 @@ interface TranscriberEvents {
   onSpeechStart: () => void;
   // `silenceMs` is how long ago the customer said their last word.
   onTurn: (turn: number, text: string, final: boolean, silenceMs: number) => void;
+  // Whether the customer has said all we need, such as 4 phone digits. Deepgram
+  // waits about 1.6 seconds after numbers, in case more are coming.
+  isComplete: (text: string) => boolean;
   onError: (reason: string) => void;
 }
 
@@ -47,6 +52,7 @@ export function openTranscriber(events: TranscriberEvents): Transcriber {
 
   let audioBytes = 0;
   let speakingTurn = -1;
+  let completedText: string | null = null; // Set if we ended the current turn early.
 
   socket.on('open', () => {
     if (!finished) events.onReady();
@@ -57,15 +63,21 @@ export function openTranscriber(events: TranscriberEvents): Transcriber {
     if (message.type === 'TurnInfo' && message.transcript) {
       // Deepgram's own StartOfTurn event can arrive before there are any words,
       // so the first words of a turn are what count as the customer speaking.
-      if (message.turn_index !== speakingTurn) {
+      const words = message.transcript.toLowerCase().replace(/[.,!?।]/g, '').trim();
+      if (message.turn_index !== speakingTurn) completedText = null;
+      else if (words === completedText) return; // Already answered.
+      if (message.turn_index !== speakingTurn || completedText !== null) {
         speakingTurn = message.turn_index;
+        completedText = null; // They had more to say after all.
         events.onSpeechStart();
       }
       // Word times count from the start of the audio, so compare them with how much we have sent.
       const sentSeconds = audioBytes / 2 / MIC_SAMPLE_RATE;
       const lastWordEnd = message.words?.at(-1)?.end ?? sentSeconds;
       const silenceMs = Math.max(0, Math.round((sentSeconds - lastWordEnd) * 1000));
-      events.onTurn(message.turn_index, message.transcript, message.event === 'EndOfTurn', silenceMs);
+      const complete = silenceMs >= COMPLETE_AFTER_MS && events.isComplete(message.transcript);
+      if (complete) completedText = words;
+      events.onTurn(message.turn_index, message.transcript, complete || message.event === 'EndOfTurn', silenceMs);
     } else if (message.type === 'Error') {
       fail(`${message.code}: ${message.description}`);
     }

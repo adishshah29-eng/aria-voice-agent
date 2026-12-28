@@ -8,11 +8,14 @@ const NUMBER_WORDS: Record<string, string> = {
 };
 const REPEATS: Record<string, number> = { double: 2, triple: 3, डबल: 2, ट्रिपल: 3 };
 
+// "O R D" spelled out, whose "O" would otherwise be heard as a zero.
+const SPELLED_ORD = /\bo[\s.\-]*r[\s.\-]*d\b[\s.\-]*|ord(?=\d)/gi;
+
 // "one one double seven" -> "1177"
 export function spokenDigits(text: string): string {
   let digits = '';
   let repeat = 1;
-  for (const word of text.normalize('NFC').toLowerCase().split(/[\s,.\-–]+/)) {
+  for (const word of text.normalize('NFC').replace(SPELLED_ORD, ' ').toLowerCase().split(/[\s,.\-–]+/)) {
     if (word in REPEATS) {
       repeat = REPEATS[word]!;
       continue;
@@ -30,12 +33,12 @@ const NUMBER_LABELS = new Set(['ord', 'order', 'id', 'number', 'phone', 'digits'
 
 // Whether a message is just an order ID or phone digits.
 export const isOnlyNumbers = (text: string) =>
-  text.toLowerCase().replace(/\bo\s*r\s*d\b/g, '').split(/[\s,.\-–]+/)
+  text.replace(SPELLED_ORD, ' ').toLowerCase().split(/[\s,.\-–]+/)
     .every((word) => /^[\d०-९]*$/.test(word) || word in NUMBER_WORDS || word in REPEATS || NUMBER_LABELS.has(word) || /^ord\d+$/.test(word));
 
 // "o r d one zero three", "ORD 103" and "103" all become "ORD-103".
 export function spokenOrderId(text: string): string | null {
-  const digits = spokenDigits(text.replace(/\bo[\s.\-]*r[\s.\-]*d\b[\s.\-]*|ord(?=\d)/gi, ''));
+  const digits = spokenDigits(text);
   return digits.length === 3 ? `ORD-${digits}` : null;
 }
 

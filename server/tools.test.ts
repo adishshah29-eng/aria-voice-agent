@@ -13,7 +13,7 @@ function startCall() {
   const tools = createTools({ onOrdersChanged: () => changes++, onHandoff: (handoff) => handoffs.push(handoff) });
   const verify = (order_id: string, phone_last4: string) => tools.run('get_order_details', { order_id, phone_last4 });
   const cancel = (order_id: string) => tools.run('cancel_order', { order_id });
-  return { say: tools.onCustomerTurn, run: tools.run, declarations: tools.declarations, hint: tools.hint, verify, cancel, handoffs, changes: () => changes };
+  return { say: tools.onCustomerTurn, run: tools.run, declarations: tools.declarations, hint: tools.hint, completesNumbers: tools.completesNumbers, aboutToAct: () => tools.aboutToAct(), verify, cancel, handoffs, changes: () => changes };
 }
 
 test('understands spoken numbers in English and Hindi', () => {
@@ -92,6 +92,35 @@ test('reminds Aria to look up a new pair of numbers, but only once', () => {
   assert.match(hint(), /ORD-103.*1177/);
   run('get_order_details', { order_id: 'ORD-103', phone_last4: '1177', purpose: 'other' });
   assert.equal(hint(), '');
+});
+
+test('knows when the customer has given all the numbers', () => {
+  const { completesNumbers } = startCall();
+  for (const text of ['One one seven seven', 'double one seven seven', 'ORD 103, 1177']) assert.ok(completesNumbers(text), text);
+  for (const text of ['one one seven', 'ORD one zero three', 'nine eight seven six five', '1177 and cancel it']) {
+    assert.ok(!completesNumbers(text), text);
+  }
+});
+
+test('knows when a lookup or cancellation is about to happen', () => {
+  const { say, run, aboutToAct } = startCall();
+  say('Cancel ORD 103');
+  assert.equal(aboutToAct(), false);
+  say('1177');
+  assert.equal(aboutToAct(), true);
+  run('get_order_details', { order_id: 'ORD-103', phone_last4: '1177', purpose: 'cancel' });
+  say('No, keep it');
+  assert.equal(aboutToAct(), false);
+  say('Yes, cancel it');
+  assert.equal(aboutToAct(), true);
+});
+
+test('does not hear the O in a spelled-out "O R D" as a zero', () => {
+  // From a real call. "0101" was taken as phone digits, and the order ID was missed.
+  const { say, hint } = startCall();
+  say('Where is my order? O r d one zero one.');
+  say('Four three two one.');
+  assert.match(hint(), /ORD-101.*4321/);
 });
 
 test('takes the order ID and phone digits from one sentence', () => {

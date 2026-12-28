@@ -19,7 +19,9 @@ export function previewVoice(style: SpeechStyle): Promise<Buffer> {
 
 async function makePreview(style: SpeechStyle) {
   const audio = await synthesize(PREVIEW_TEXT, style, AbortSignal.timeout(10_000));
-  const pcm = Buffer.from(await new Response(audio).arrayBuffer());
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of audio) chunks.push(chunk);
+  const pcm = Buffer.concat(chunks);
   if (pcm.length === 0) throw new Error('Sarvam sent no audio');
   return Buffer.concat([wavHeader(pcm.length), pcm]);
 }

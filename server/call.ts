@@ -1,12 +1,13 @@
 import { WebSocket } from 'ws';
 import { cleanSettings, DEFAULT_SETTINGS } from '../shared/settings.ts';
 import { VOICE_SAMPLE_RATE, type ClientMessage, type Handoff, type ServerMessage, type TranscriptEntry } from '../shared/types.ts';
+import { coverSlowStart } from './cover.ts';
 import { openTranscriber } from './deepgram.ts';
 import { streamReply, warmUpGemini, type Message } from './gemini.ts';
-import { checkInLine, farewellLine, goodbyeLine, GREETINGS, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, speaksHindi, systemPrompt, troubleLine, workingLine } from './persona.ts';
+import { allWorkingLines, checkInLine, farewellLine, goodbyeLine, GREETINGS, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, speaksHindi, systemPrompt, troubleLine, workingLine } from './persona.ts';
 import { cancelledOrderIds, listOrders } from './orders.ts';
 import { recordCall } from './records.ts';
-import { warmUpSarvam } from './sarvam.ts';
+import { rememberSpeech, warmUpSarvam } from './sarvam.ts';
 import { speak } from './speech.ts';
 import { createCall, saveCancelledOrders } from './store.ts';
 import { createTools } from './tools.ts';
@@ -15,6 +16,7 @@ const SILENCE_MS = 8000;
 const MAX_CALL_MS = 10 * 60 * 1000;
 const ALIVE_EVERY_MS = 4000;
 const LOST_AFTER_MS = 12_000;
+const COVER_AFTER_MS = 1000; // How long Aria may think in silence.
 const PLAYBACK_GRACE_MS = 5000;
 const BYTES_PER_MS = (VOICE_SAMPLE_RATE * 2) / 1000;
 
@@ -255,6 +257,7 @@ export function handleCall(browser: WebSocket) {
     });
     void callId.then((id) => id !== null && send({ type: 'call-id', callId: id }));
     void say(line(GREETINGS[settings.language]), null);
+    rememberSpeech(allWorkingLines, settings);
   }
 
   browser.on('error', (error) => console.error('Browser connection error:', error.message));
@@ -270,6 +273,7 @@ export function handleCall(browser: WebSocket) {
       transcriberReady = true;
       greet();
     },
+    isComplete: tools.completesNumbers,
     onSpeechStart: () => {
       checkedIn = false;
       interrupt();
@@ -284,6 +288,8 @@ export function handleCall(browser: WebSocket) {
       transcript.push({ time: new Date().toISOString(), speaker: 'customer', text });
       tools.onCustomerTurn(text);
       send({ type: 'status', status: 'thinking' });
+      const customerText = text;
+      const aboutToAct = tools.aboutToAct();
       const replySettings = settings; // A change halfway through waits for the next reply.
       void say(
         (reply) => {
@@ -293,12 +299,13 @@ export function handleCall(browser: WebSocket) {
             note: () => `${languageNote(lastCustomerText, replySettings)} ${tools.hint()}`,
             tools: tools.declarations,
             runTool,
-            workingLine: workingLine(inHindi(), reply.id),
             fallbackLine: repeatLine(inHindi()),
             onEndCall: () => (reply.endsCall = 'goodbye'),
             signal: reply.stop.signal,
           });
-          return withSecondChance(text, reply.stop.signal);
+          const answer = withSecondChance(text, reply.stop.signal);
+          if (saidGoodbye(customerText)) return answer;
+          return coverSlowStart(answer, workingLine(inHindi(), reply.id), aboutToAct ? 0 : COVER_AFTER_MS);
         },
         Date.now() - silenceMs,
         saidGoodbye(text) ? 'goodbye' : null,

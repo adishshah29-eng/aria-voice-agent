@@ -5,7 +5,8 @@ const API = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAIN_MODEL = 'gemini-3.1-flash-lite';
 // Asked as well if the main model is slow, busy or over its limit.
 const BACKUP_MODEL = 'gemini-3.5-flash-lite';
-const BACKUP_AFTER_MS = 800;
+const SECOND_TRY_AFTER_MS = 800;
+const THIRD_TRY_AFTER_MS = 2200;
 const GIVE_UP_AFTER_MS = 8000;
 const STALLED_AFTER_MS = 4000;
 
@@ -30,7 +31,6 @@ interface ReplyOptions {
   note: () => string; // An instruction for this step only, so it is not kept in the history.
   tools: () => object[]; // Asked for each time, because they can change during a call.
   runTool: (name: string, args: Record<string, unknown>) => Record<string, unknown>;
-  workingLine: string; // Said while a tool runs, if Aria has not said anything yet.
   fallbackLine: string; // Said if Gemini never gives a proper answer.
   onEndCall: () => void;
   signal: AbortSignal;
@@ -53,14 +53,12 @@ export function warmUpGemini() {
 // tool, we run it, give Gemini the result and let it carry on.
 export async function* streamReply(options: ReplyOptions) {
   const { history, signal } = options;
-  let said = '';
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const toolParts: Part[] = [];
     let wroteText = false;
     for await (const part of askGemini(options)) {
       if (part.functionCall) toolParts.push(part);
       else if (part.text && !part.thought) {
-        said += part.text;
         wroteText = true;
         yield part.text;
       }
@@ -80,7 +78,6 @@ export async function* streamReply(options: ReplyOptions) {
     });
     history.push({ role: 'model', parts: calls }, { role: 'user', parts: results });
 
-    if (!said) yield (said = options.workingLine);
     yield ' '; // Keeps the next sentence separate from this one.
   }
   console.error('Gemini never finished its reply.');
@@ -124,34 +121,41 @@ async function* readLines(body: AsyncIterable<Uint8Array>) {
   if (buffer) yield buffer;
 }
 
-// Gemini usually starts within about a second but sometimes hangs, so after a
-// short wait we also ask the backup model and use whichever answers first.
+// In testing, about 1 in 6 requests never got an answer, while the rest took
+// under a second or two. A new request is usually quick, so if the first is slow
+// we ask again, ask the backup model too, and use whichever answers first.
 async function startReply(body: string, signal: AbortSignal): Promise<Response> {
-  const main = new AbortController();
-  const backup = new AbortController();
-  const giveUp = setTimeout(() => {
-    main.abort(new Error('timed out'));
-    backup.abort(new Error('timed out'));
-  }, GIVE_UP_AFTER_MS);
+  const attempts: AbortController[] = [];
+  const ask = async (model: string) => {
+    const attempt = new AbortController();
+    attempts.push(attempt);
+    const response = await request(model, body, AbortSignal.any([signal, attempt.signal]));
+    return { response, attempt };
+  };
+  const giveUp = setTimeout(() => attempts.forEach((attempt) => attempt.abort(new Error('timed out'))), GIVE_UP_AFTER_MS);
 
-  const mainReply = request(MAIN_MODEL, body, AbortSignal.any([signal, main.signal]));
-  // Resolves early if the main model fails, so the backup does not wait for nothing.
-  const slowOrFailed = new Promise<void>((resolve) => {
-    setTimeout(resolve, BACKUP_AFTER_MS);
-    mainReply.catch(() => resolve());
-  });
+  const first = ask(MAIN_MODEL);
   let answered = false;
-  const backupReply = slowOrFailed.then(() => {
-    if (answered || signal.aborted) throw new Error('backup not needed');
-    return request(BACKUP_MODEL, body, AbortSignal.any([signal, backup.signal]));
+  // Resolves early if the first try fails, so the others do not wait for nothing.
+  const slowOrFailed = new Promise<void>((resolve) => {
+    setTimeout(resolve, SECOND_TRY_AFTER_MS);
+    first.catch(() => resolve());
   });
+  const stillSlow = new Promise<void>((resolve) => void setTimeout(resolve, THIRD_TRY_AFTER_MS));
+  const askAfter = async (wait: Promise<void>, model: string) => {
+    await wait;
+    if (answered || signal.aborted) throw new Error('not needed');
+    return ask(model);
+  };
 
   try {
     const winner = await Promise.any([
-      mainReply.then((response) => ({ response, loser: backup })),
-      backupReply.then((response) => ({ response, loser: main })),
+      first,
+      askAfter(slowOrFailed, MAIN_MODEL),
+      askAfter(slowOrFailed, BACKUP_MODEL),
+      askAfter(stillSlow, MAIN_MODEL),
     ]);
-    winner.loser.abort();
+    for (const attempt of attempts) if (attempt !== winner.attempt) attempt.abort();
     return winner.response;
   } finally {
     answered = true;

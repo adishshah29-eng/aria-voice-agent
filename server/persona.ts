@@ -150,9 +150,9 @@ export const workingLine = (hindi: boolean, count: number) => {
   const lines = hindi ? WORKING_LINES.hindi : WORKING_LINES.english;
   return lines[count % lines.length]!;
 };
-const allWorkingLines = new Set(Object.values(WORKING_LINES).flat());
+export const allWorkingLines = Object.values(WORKING_LINES).flat();
 // Kept out of Gemini's history, or it starts saying them by itself.
-export const isWorkingLine = (sentence: string) => allWorkingLines.has(sentence);
+export const isWorkingLine = (sentence: string) => allWorkingLines.includes(sentence);
 
 // Said the first time Gemini fails, so one brief problem does not end the call.
 export const troubleLine = (hindi: boolean) =>

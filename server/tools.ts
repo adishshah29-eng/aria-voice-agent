@@ -1,7 +1,7 @@
 import type { Handoff, Order } from '../shared/types.ts';
 import { findOrder, markCancelled } from './orders.ts';
 import { rulesFor } from './policies.ts';
-import { isClearYes, spokenDigits, spokenOrderId } from './spoken.ts';
+import { isClearYes, spokenDigits, spokenOrderId, isOnlyNumbers } from './spoken.ts';
 
 const MAX_FAILED_CHECKS = 5;
 
@@ -182,6 +182,15 @@ export function createTools(events: ToolEvents) {
       const pair = `${heardOrderId} ${heardPhone}`;
       if (!heardOrderId || !heardPhone || pair === checkedPair || verified.has(heardOrderId)) return '';
       return `(The customer has now given both order ID ${heardOrderId} and phone digits ${heardPhone}. Use get_order_details with them now.)`;
+    },
+    // Whether this message is just the 4 phone digits (or those plus the order ID),
+    // so there is no need to wait and see if the customer has more to say.
+    completesNumbers: (text: string) => isOnlyNumbers(text) && [4, 7].includes(spokenDigits(text).length),
+    // Whether Aria is about to use a tool: both numbers are known, or the
+    // customer has just said yes to cancelling.
+    aboutToAct() {
+      const confirming = awaitingYes !== null && customerTurn - awaitingYes.askedAtTurn <= 2 && isClearYes(customerText);
+      return confirming || this.hint() !== '';
     },
     // For the call record. An unverified order counts only if it exists.
     facts() {

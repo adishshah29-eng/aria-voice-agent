@@ -31,8 +31,8 @@ export async function speak(
 
 async function play(
   sentence: string,
-  audio: ReadableStream<Uint8Array>,
-  tryAgain: () => Promise<ReadableStream<Uint8Array>>,
+  audio: AsyncIterable<Uint8Array>,
+  tryAgain: () => Promise<AsyncIterable<Uint8Array>>,
   signal: AbortSignal,
   events: SpeechEvents,
 ) {
@@ -44,7 +44,7 @@ async function play(
 }
 
 // Returns whether there was any audio.
-async function sendAudio(audio: ReadableStream<Uint8Array>, signal: AbortSignal, events: SpeechEvents) {
+async function sendAudio(audio: AsyncIterable<Uint8Array>, signal: AbortSignal, events: SpeechEvents) {
   // Each sample is 2 bytes, but a network chunk can end halfway through one.
   let leftover = Buffer.alloc(0);
   let sent = false;
