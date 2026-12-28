@@ -1,0 +1,18 @@
+# Tells Render how to build and run the app. API keys are entered in Render, never stored here.
+services:
+  - type: web
+    name: aria-voice-agent
+    runtime: node
+    plan: free
+    region: singapore
+    # Vite is a dev dependency, so make sure it is installed for the build.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DEEPGRAM_API_KEY
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
