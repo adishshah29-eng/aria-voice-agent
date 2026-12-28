@@ -7,6 +7,7 @@ import { warmUpSarvam } from './sarvam.ts';
 import { speak } from './speech.ts';
 
 const SILENCE_MS = 8000;
+const MAX_CALL_MS = 10 * 60 * 1000;
 const BYTES_PER_MS = (VOICE_SAMPLE_RATE * 2) / 1000;
 
 // One thing Aria says, from the first word to the end of its audio.
@@ -20,6 +21,17 @@ interface Reply {
   startedAt: number | null; // When its first audio was sent.
   responseMs: number | null;
   endsCall: null | 'silence' | 'goodbye'; // Hang up once this reply has been heard.
+}
+
+// Used when too many calls are already running.
+export function refuseCall(browser: WebSocket) {
+  const message: ServerMessage = {
+    type: 'error',
+    message: 'Aria is busy with other customers right now. Please try again in a few minutes.',
+  };
+  browser.on('error', () => {}); // Nothing to clean up: this call never started.
+  browser.send(JSON.stringify(message));
+  browser.close();
 }
 
 // Runs one call: one browser connection from Start Call to End Call.
@@ -171,6 +183,12 @@ export function handleCall(browser: WebSocket) {
       fail('Speech recognition is unavailable right now. Please try again shortly.', reason),
   });
 
+  // Stops a forgotten call from using up credits.
+  const callLimit = setTimeout(() => {
+    send({ type: 'ended', message: 'The call reached the 10-minute limit. You can start a new one.' });
+    browser.close();
+  }, MAX_CALL_MS);
+
   warmUpGemini();
   warmUpSarvam();
 
@@ -191,6 +209,7 @@ export function handleCall(browser: WebSocket) {
   browser.on('error', (error) => console.error('Browser connection error:', error.message));
   browser.on('close', () => {
     clearTimeout(silenceTimer);
+    clearTimeout(callLimit);
     current?.stop.abort();
     current = null;
     transcriber.close();

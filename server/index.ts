@@ -1,8 +1,12 @@
 import express from 'express';
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import type { HealthResponse } from '../shared/types.ts';
-import { handleCall } from './call.ts';
+import { handleCall, refuseCall } from './call.ts';
+
+// Gemini's free plan allows 15 replies a minute, which is about three busy calls.
+const MAX_CALLS = 3;
 
 const app = express();
 // The dev script passes a fixed port; hosting platforms set PORT.
@@ -23,6 +27,21 @@ app.use(express.static(path.join(import.meta.dirname, '../web/dist')));
 
 const server = app.listen(port, () => console.log(`Server running on http://localhost:${port}`));
 
-// Each Start Call opens one WebSocket here.
-const calls = new WebSocketServer({ server, path: '/ws/call' });
-calls.on('connection', handleCall);
+// The link is public and every call spends our AI credits, so only our own page may start one.
+const isOwnPage = (request: IncomingMessage) => {
+  const { origin, host } = request.headers;
+  return URL.canParse(origin ?? '') && new URL(origin!).host === host;
+};
+
+// Each Start Call opens one WebSocket here. Audio chunks are about 2.5 KB, so 64 KB is plenty.
+const calls = new WebSocketServer({
+  server,
+  path: '/ws/call',
+  maxPayload: 64 * 1024,
+  verifyClient: ({ req }: { req: IncomingMessage }) => isOwnPage(req),
+});
+calls.on('connection', (browser) => {
+  // Counts this call too, because it has already connected.
+  if (calls.clients.size > MAX_CALLS) refuseCall(browser);
+  else handleCall(browser);
+});
