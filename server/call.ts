@@ -1,14 +1,15 @@
 import { WebSocket } from 'ws';
-import { cleanSettings, DEFAULT_SETTINGS } from '../shared/settings.ts';
+import { cleanSettings, DEFAULT_SETTINGS, type Settings } from '../shared/settings.ts';
 import { VOICE_SAMPLE_RATE, type ClientMessage, type Handoff, type ServerMessage, type TranscriptEntry } from '../shared/types.ts';
 import { coverSlowStart } from './cover.ts';
 import { openTranscriber } from './deepgram.ts';
 import { streamReply, warmUpGemini, type Message } from './gemini.ts';
-import { allWorkingLines, checkInLine, farewellLine, goodbyeLine, GREETINGS, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, speaksHindi, systemPrompt, troubleLine, workingLine } from './persona.ts';
+import { allWorkingLines, checkInLine, farewellLine, goodbyeLine, GREETINGS, helloLine, isOnlyGreeting, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, speaksHindi, systemPrompt, thinkingLine, troubleLine, workingLine } from './persona.ts';
 import { cancelledOrderIds, listOrders } from './orders.ts';
 import { recordCall } from './records.ts';
 import { rememberSpeech, warmUpSarvam } from './sarvam.ts';
 import { speak } from './speech.ts';
+import { requestedLanguage, type SpokenLanguage } from './spoken.ts';
 import { createCall, saveCancelledOrders } from './store.ts';
 import { createTools } from './tools.ts';
 
@@ -58,6 +59,7 @@ export function handleCall(browser: WebSocket) {
   let transcriberReady = false;
   let greeted = false;
   let lastCustomerText = ''; // Decides which language Aria uses.
+  let askedLanguage: SpokenLanguage | null = null; // Unless the customer asked for one.
   let current: Reply | null = null; // What Aria is thinking about or saying now.
   let replyCount = 0;
   let checkedIn = false;
@@ -69,7 +71,11 @@ export function handleCall(browser: WebSocket) {
     if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify(message));
   };
 
-  const inHindi = () => speaksHindi(lastCustomerText, settings.language);
+  // A language the customer asked for lasts until they ask for another. One the
+  // manager chose in the control panel comes first.
+  const settingsForReply = (): Settings =>
+    settings.language === 'auto' && askedLanguage ? { ...settings, language: askedLanguage } : settings;
+  const inHindi = () => speaksHindi(lastCustomerText, settingsForReply().language);
 
   let handoffNow: Handoff | null = null; // Set while a tool runs, if it hands the call over.
   const tools = createTools({
@@ -83,15 +89,19 @@ export function handleCall(browser: WebSocket) {
     },
   });
 
-  // Runs a tool and keeps it in the call record.
+  // Runs a tool, shows it on the page and keeps it in the call record.
   function runTool(name: string, args: Record<string, unknown>) {
     handoffNow = null;
     const result = tools.run(name, args);
     const time = new Date().toISOString();
-    transcript.push({ time, speaker: 'tool', tool: name, result });
+    const show = (tool: string, result: Record<string, unknown>) => {
+      transcript.push({ time, speaker: 'tool', tool, result });
+      send({ type: 'tool', tool, result });
+    };
+    show(name, result);
     // Looking up a damaged order also transfers the call, so show that as well.
     if (handoffNow && name !== 'transfer_to_human') {
-      transcript.push({ time, speaker: 'tool', tool: 'transfer_to_human', result: { transferred: true } });
+      show('transfer_to_human', { transferred: true });
     }
     return result;
   }
@@ -175,7 +185,7 @@ export function handleCall(browser: WebSocket) {
 
   // The first time Gemini fails, Aria apologises and the call goes on.
   // If it fails twice in a row, the call ends with a clear message.
-  async function* withSecondChance(text: AsyncIterable<string>, signal: AbortSignal) {
+  async function* withSecondChance(text: AsyncIterable<string>, reply: Reply) {
     let said = false;
     try {
       for await (const piece of text) {
@@ -183,8 +193,10 @@ export function handleCall(browser: WebSocket) {
         yield piece;
       }
       geminiFailures = 0;
+      // Gemini sometimes ends the call without a word, so say goodbye for it.
+      if (!said && reply.endsCall) yield farewellLine(inHindi());
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (reply.stop.signal.aborted) throw error;
       geminiFailures++;
       if (geminiFailures > 1) throw error;
       console.error('Gemini failed, asking the customer to repeat:', error);
@@ -199,7 +211,9 @@ export function handleCall(browser: WebSocket) {
       transcript.push({ time, speaker: 'aria', text: sentences.join(' '), responseMs: reply.responseMs, interrupted });
     }
     const text = sentences.filter((sentence) => !isWorkingLine(sentence)).join(' ');
-    if (text) history.push({ role: 'model', parts: [{ text }] });
+    if (!text) return;
+    history.push({ role: 'model', parts: [{ text }] });
+    tools.onAriaSaid(text);
   }
 
   // Cancels whatever Aria is thinking or saying, and remembers only what was heard.
@@ -257,7 +271,7 @@ export function handleCall(browser: WebSocket) {
     });
     void callId.then((id) => id !== null && send({ type: 'call-id', callId: id }));
     void say(line(GREETINGS[settings.language]), null);
-    rememberSpeech(allWorkingLines, settings);
+    rememberSpeech([...allWorkingLines, helloLine(true), helloLine(false)], settings);
   }
 
   browser.on('error', (error) => console.error('Browser connection error:', error.message));
@@ -284,13 +298,17 @@ export function handleCall(browser: WebSocket) {
       if (!final) return;
       interrupt();
       lastCustomerText = languageSample(text, lastCustomerText);
+      askedLanguage = requestedLanguage(text) ?? askedLanguage;
       history.push({ role: 'user', parts: [{ text }] });
       transcript.push({ time: new Date().toISOString(), speaker: 'customer', text });
       tools.onCustomerTurn(text);
       send({ type: 'status', status: 'thinking' });
+      const stoppedAt = Date.now() - silenceMs;
+      const onlyHello = transcript.every((entry) => entry.speaker !== 'customer' || isOnlyGreeting(entry.text));
+      if (onlyHello) return void say(line(helloLine(inHindi())), stoppedAt);
       const customerText = text;
       const aboutToAct = tools.aboutToAct();
-      const replySettings = settings; // A change halfway through waits for the next reply.
+      const replySettings = settingsForReply(); // A change halfway through waits for the next reply.
       void say(
         (reply) => {
           const text = streamReply({
@@ -303,11 +321,13 @@ export function handleCall(browser: WebSocket) {
             onEndCall: () => (reply.endsCall = 'goodbye'),
             signal: reply.stop.signal,
           });
-          const answer = withSecondChance(text, reply.stop.signal);
+          const answer = withSecondChance(text, reply);
           if (saidGoodbye(customerText)) return answer;
-          return coverSlowStart(answer, workingLine(inHindi(), reply.id), aboutToAct ? 0 : COVER_AFTER_MS);
+          return aboutToAct
+            ? coverSlowStart(answer, workingLine(inHindi(), reply.id), 0)
+            : coverSlowStart(answer, thinkingLine(inHindi(), reply.id), COVER_AFTER_MS);
         },
-        Date.now() - silenceMs,
+        stoppedAt,
         saidGoodbye(text) ? 'goodbye' : null,
       );
     },

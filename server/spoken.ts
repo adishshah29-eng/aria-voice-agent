@@ -48,3 +48,37 @@ const YES = /\b(yes|yeah|yep|yup|sure|confirm(ed)?|correct|right|go ahead|please
 
 // Anything doubtful counts as "no", so an order is never cancelled by mistake.
 export const isClearYes = (text: string) => YES.test(text) && !NO.test(text);
+
+// Whether one of Aria's sentences asks to confirm a cancellation. A question with
+// two options, or with a "not" in it, does not count, because a yes to it is unclear.
+export const asksToCancel = (text: string) =>
+  (text.match(/[^.!?।]+\?/g) ?? []).some(
+    (question) => /cancel|कैंसल|कैंसिल|रद्द/i.test(question) && !/\b(or|not)\b|n['’]t\b|(^|\s)(या|नहीं|मत)(?=\s|\?)/i.test(question),
+  );
+
+export type SpokenLanguage = 'english' | 'hindi' | 'hinglish';
+const LANGUAGE_NAMES: [SpokenLanguage, string][] = [
+  ['hinglish', 'hinglish|हिंग्लिश'],
+  ['hindi', 'hindi|हिंदी|हिन्दी'],
+  ['english', 'english|इंग्लिश|अंग्रेज.?ी'],
+];
+const TALKING = /\b(talk(ing)?|speak(ing)?|reply|respond|answer|switch|change|continue|explain|use|prefer|understand|know)\b|बात|बोल|बता|जवाब|समझ|आती|आता/i;
+const ONLY_A_LANGUAGE = new RegExp(`^\\W*((in|please|ok|okay|only)\\W+)*(${LANGUAGE_NAMES.map(([, names]) => names).join('|')})([\\s,]+(में|please|only|प्लीज़|प्लीज))*[\\s.,!?।]*$`, 'i');
+
+// The language a customer asks for, as in "talk in Hindi" or "मुझे English नहीं आती".
+// Returns null if they only mention a language, as in "is the label in English?".
+export function requestedLanguage(said: string): SpokenLanguage | null {
+  const text = said.normalize('NFC');
+  if (!TALKING.test(text) && !ONLY_A_LANGUAGE.test(text)) return null;
+  const named = LANGUAGE_NAMES.filter(([, names]) => new RegExp(names, 'i').test(text));
+  const wanted = named.filter(([, names]) => {
+    const before = new RegExp(`(\\bnot|n['’]?t|\\bstop|instead of)\\s+([^\\s,.]+\\s+){0,3}(${names})`, 'i');
+    const after = new RegExp(`(${names})\\s+([^\\s,.]+\\s+){0,3}(नहीं|नही|मत)`, 'i');
+    return !before.test(text) && !after.test(text);
+  });
+  if (wanted.length > 1) return 'hinglish'; // "Mix Hindi and English."
+  if (wanted[0]) return wanted[0][0];
+  // They only said which language they do not want.
+  if (named.length !== 1) return null;
+  return named[0]![0] === 'english' ? 'hindi' : 'english';
+}

@@ -1,15 +1,11 @@
+import { POLICIES } from '../shared/policies.ts';
 import type { Order } from '../shared/types.ts';
 
 const RETURN_DAYS = 7;
 const DAMAGE_REPORT_DAYS = 2; // 48 hours
 
-export const POLICIES = `- Shipping: free on orders of 499 rupees or more, otherwise 50 rupees. Delivery takes 3 to 5 business days.
-- Returns: within 7 days of delivery, only if unopened, unused and in the original packaging.
-- Damaged items: must be reported within 48 hours of delivery, with photos, to get a replacement.
-- Cancellation: only while the order is in Processing. Once it is Shipped or Out for Delivery it cannot be cancelled, but the customer may refuse it at the door.
-- Cash on Delivery: available for orders up to 2,500 rupees. The customer can pay by cash or UPI at the door.
-- Discounts: share only an offer written in the manager's instructions. If there is none, say there are no offers right now.
-- Skin or health problems: never give medical advice. Suggest seeing a doctor.`;
+// The policies as Gemini reads them.
+export const policyText = POLICIES.map(({ name, rule }) => `- ${name}: ${rule}`).join('\n');
 
 // Date rules are worked out here, because AI models make mistakes with dates.
 export function rulesFor(order: Order) {

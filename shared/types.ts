@@ -113,6 +113,8 @@ export type ServerMessage =
   | { type: 'reply-sent'; reply: number }
   // An order has changed, so the page should show all of them again.
   | { type: 'orders'; orders: Order[] }
+  // Aria has just used a tool, so the page can show it as it happens.
+  | { type: 'tool'; tool: string; result: Record<string, unknown> }
   | { type: 'handoff'; handoff: Handoff }
   // The customer interrupted: stop playing immediately.
   | { type: 'stop-audio' }

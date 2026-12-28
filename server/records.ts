@@ -1,5 +1,5 @@
 import type { CallDetails, CallRecord, QualityScore, TranscriptEntry } from '../shared/types.ts';
-import type { Settings } from '../shared/settings.ts';
+import { allInstructions, type Settings } from '../shared/settings.ts';
 import { scoreCall } from './quality.ts';
 import { saveCall } from './store.ts';
 import { summarizeCall, type CallSummary } from './summary.ts';
@@ -35,7 +35,7 @@ export async function recordCall(id: number, call: FinishedCall) {
   };
   const [summary, quality] = await Promise.all([
     summarizeCall(call.transcript).catch(orNull('summarized')),
-    scoreCall(call.transcript, call.settings.instructions).catch(orNull('scored')),
+    scoreCall(call.transcript, allInstructions(call.settings)).catch(orNull('scored')),
   ]);
   await saveCall(id, details(summary ? 'ready' : 'failed', summary, quality));
 }

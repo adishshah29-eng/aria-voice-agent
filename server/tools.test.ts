@@ -13,7 +13,7 @@ function startCall() {
   const tools = createTools({ onOrdersChanged: () => changes++, onHandoff: (handoff) => handoffs.push(handoff) });
   const verify = (order_id: string, phone_last4: string) => tools.run('get_order_details', { order_id, phone_last4 });
   const cancel = (order_id: string) => tools.run('cancel_order', { order_id });
-  return { say: tools.onCustomerTurn, run: tools.run, declarations: tools.declarations, hint: tools.hint, completesNumbers: tools.completesNumbers, aboutToAct: () => tools.aboutToAct(), verify, cancel, handoffs, changes: () => changes };
+  return { say: tools.onCustomerTurn, aria: tools.onAriaSaid, run: tools.run, declarations: tools.declarations, hint: tools.hint, completesNumbers: tools.completesNumbers, aboutToAct: () => tools.aboutToAct(), verify, cancel, handoffs, changes: () => changes };
 }
 
 test('understands spoken numbers in English and Hindi', () => {
@@ -157,6 +157,34 @@ test('a lookup for a cancellation counts as asking, so one yes is enough', () =>
   assert.equal(cancel('ORD-103').cancelled, false, 'a yes from before the question does not count');
   say('Yes');
   assert.equal(cancel('ORD-103').cancelled, true);
+});
+
+test("Aria's own confirmation question counts, so the customer is not asked twice", () => {
+  const { say, aria, verify, cancel } = startCall();
+  say('ORD 103, digits 1177');
+  verify('ORD-103', '1177');
+  say('Please cancel this order');
+  aria('Sure! Since your order is still processing, are you sure you want to cancel it?');
+  say('Yes, please cancel it');
+  assert.equal(cancel('ORD-103').cancelled, true);
+});
+
+test('a yes to any other question does not cancel', () => {
+  const others = [
+    'It can still be cancelled. Is there anything else you need?',
+    'Would you like to cancel it or keep it?',
+    "Are you sure you don't want to cancel it?",
+    'क्या आप order cancel नहीं करना चाहते?',
+    'Are you sure you want to cancel ORD 105?',
+  ];
+  for (const question of others) {
+    const { say, aria, verify, cancel } = startCall();
+    say('ORD 103, digits 1177');
+    verify('ORD-103', '1177');
+    aria(question);
+    say('Yes');
+    assert.equal(cancel('ORD-103').cancelled, false, question);
+  }
 });
 
 test('does not cancel on a no, or on a yes to a much later question', () => {

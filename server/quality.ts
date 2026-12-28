@@ -1,6 +1,6 @@
 import type { Mistake, QualityScore, TranscriptEntry } from '../shared/types.ts';
 import { askForJson } from './gemini.ts';
-import { POLICIES } from './policies.ts';
+import { policyText } from './policies.ts';
 import { transcriptText } from './summary.ts';
 
 const MARKS_EACH = 50;
@@ -41,7 +41,7 @@ Report each mistake once, under the type that fits best. For each one:
 - severity: "serious" for a wrong price or fee, a made-up offer, a wrong decision on a refund, return or cancellation, a wrong order status, private details shared, medical advice, or claiming something was done when it was not. Otherwise "minor".
 
 Policies:
-${POLICIES}
+${policyText}
 
 Manager's instructions (offers here are real, but they never override the policies):
 ${instructions.trim() || 'None'}

@@ -1,7 +1,7 @@
 import type { Handoff, Order } from '../shared/types.ts';
 import { findOrder, markCancelled } from './orders.ts';
 import { rulesFor } from './policies.ts';
-import { isClearYes, spokenDigits, spokenOrderId, isOnlyNumbers } from './spoken.ts';
+import { asksToCancel, isClearYes, spokenDigits, spokenOrderId, isOnlyNumbers } from './spoken.ts';
 
 const MAX_FAILED_CHECKS = 5;
 
@@ -51,7 +51,7 @@ const TOOL_DECLARATIONS = [
     // Our server hangs up only after Aria's goodbye has been heard.
     name: 'end_call',
     description:
-      'Ends the call. Only for a customer who says goodbye or says they need nothing else. ' +
+      'Ends the call. Only for a customer who says goodbye, asks to end the call or says they need nothing else. ' +
       'Never for "thank you" or "okay" alone.',
   },
 ];
@@ -170,7 +170,7 @@ export function createTools(events: ToolEvents) {
     events.onHandoff(handoff);
     return {
       transferred: true,
-      next_step: 'Tell the customer you have passed the details to a team member, who will follow up. Do not promise a time or an outcome.',
+      next_step: 'Tell the customer you are connecting them to a person from the team, who already has their details. Do not promise a time or an outcome.',
     };
   }
 
@@ -206,6 +206,15 @@ export function createTools(events: ToolEvents) {
       // An order ID has 3 digits and the phone check has 4. People may say both together.
       if (digits.length === 3 || digits.length === 7) heardOrderId = `ORD-${digits.slice(0, 3)}`;
       if (digits.length === 4 || digits.length === 7) heardPhone = digits.slice(-4);
+    },
+    // Call this with what the customer heard Aria say. She sometimes asks "are you
+    // sure?" before using cancel_order. That counts, or the customer would be asked twice.
+    onAriaSaid(said: string) {
+      const order = latestOrderId ? findOrder(latestOrderId) : undefined;
+      if (order?.status !== 'Processing' || !asksToCancel(said)) return;
+      const named = said.match(/ORD\W*(\d{3})/i)?.[1];
+      if (named && !order.id.endsWith(named)) return; // She asked about a different order.
+      awaitingYes = { orderId: order.id, askedAtTurn: customerTurn };
     },
     run(name: string, args: Record<string, unknown>): Record<string, unknown> {
       if (name === 'get_order_details') return getOrderDetails(args);

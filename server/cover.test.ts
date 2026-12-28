@@ -32,3 +32,19 @@ test('passes on a failure', async () => {
   }
   await assert.rejects(() => listen(coverSlowStart(broken(), 'One moment.', 20)), /Gemini is down/);
 });
+
+test('does not open twice after filling a silence', async () => {
+  const slow = (...pieces: string[]) => listen(coverSlowStart(reply(60, ...pieces), 'Okay.', 15));
+  assert.equal(await slow('No worries! Do you need help with anything else today?'), 'Okay. Do you need help with anything else today?');
+  assert.equal(await slow('No wor', 'ries', '! Happy to', ' help! What can', ' I do?'), 'Okay. What can I do?');
+  assert.equal(await slow('Sure, it is free.', ' Anything else?'), 'Okay. It is free. Anything else?');
+  assert.equal(await slow('ज़रूर! आपका order Processing में है।'), 'Okay. आपका order Processing में है।');
+});
+
+test('keeps openers that are the whole answer, and words that only look like one', async () => {
+  const slow = (...pieces: string[]) => listen(coverSlowStart(reply(60, ...pieces), 'Okay.', 15));
+  assert.equal(await slow('No worries!'), 'Okay. No worries!');
+  assert.equal(await slow('Great question about shipping. It is free.'), 'Okay. Great question about shipping. It is free.');
+  assert.equal(await slow('No, it cannot be cancelled.'), 'Okay. No, it cannot be cancelled.');
+  assert.equal(await slow('It costs', ' 50 rupees'), 'Okay. It costs 50 rupees');
+});

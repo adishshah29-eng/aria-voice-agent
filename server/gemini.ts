@@ -1,12 +1,19 @@
+import { firstAnswer } from './race.ts';
 import { stopIfStalled } from './stall.ts';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
-// In testing, 3.1 kept to our language and honesty rules better than 3.5.
-const MAIN_MODEL = 'gemini-3.1-flash-lite';
-// Asked as well if the main model is slow, busy or over its limit.
-const BACKUP_MODEL = 'gemini-3.5-flash-lite';
+// Best first. Each model has its own free limit, so when one runs out Aria moves
+// to the next. Requests a day, December 2026: 500, 500, 20 and 14,400.
+const MODELS = [
+  'gemini-3.1-flash-lite', // Kept to our language and honesty rules best in testing.
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemma-4-26b-a4b-it', // The largest limit, but often too busy to answer.
+];
+const JUDGE_MODEL = 'gemini-3.5-flash-lite'; // Reads finished calls. See askForJson.
 const SECOND_TRY_AFTER_MS = 800;
 const THIRD_TRY_AFTER_MS = 2200;
+const LAST_TRY_AFTER_MS = 4000;
 const GIVE_UP_AFTER_MS = 8000;
 const STALLED_AFTER_MS = 4000;
 
@@ -44,7 +51,7 @@ const headers = () => ({
 // Opens the connection early so the first reply is not slowed down by it.
 // Reading model details does not use up our reply limit.
 export function warmUpGemini() {
-  fetch(`${API}/${MAIN_MODEL}`, { headers: headers() })
+  fetch(`${API}/${MODELS[0]}`, { headers: headers() })
     .then((response) => response.arrayBuffer())
     .catch(() => {}); // A real problem will show up on the first reply.
 }
@@ -122,45 +129,41 @@ async function* readLines(body: AsyncIterable<Uint8Array>) {
 }
 
 // In testing, about 1 in 6 requests never got an answer, while the rest took
-// under a second or two. A new request is usually quick, so if the first is slow
-// we ask again, ask the backup model too, and use whichever answers first.
+// under a second or two. So if the first is slow we ask the best model again and
+// the next one too, then work down the list, and use whichever answers first.
 async function startReply(body: string, signal: AbortSignal): Promise<Response> {
-  const attempts: AbortController[] = [];
-  const ask = async (model: string) => {
-    const attempt = new AbortController();
-    attempts.push(attempt);
-    const response = await request(model, body, AbortSignal.any([signal, attempt.signal]));
-    return { response, attempt };
-  };
-  const giveUp = setTimeout(() => attempts.forEach((attempt) => attempt.abort(new Error('timed out'))), GIVE_UP_AFTER_MS);
-
-  const first = ask(MAIN_MODEL);
-  let answered = false;
-  // Resolves early if the first try fails, so the others do not wait for nothing.
-  const slowOrFailed = new Promise<void>((resolve) => {
-    setTimeout(resolve, SECOND_TRY_AFTER_MS);
-    first.catch(() => resolve());
+  const [best, second = best, third = best, last] = usableModels();
+  const ask = (model: string, afterMs: number) => ({
+    afterMs,
+    run: async (stop: AbortSignal) => {
+      signal.throwIfAborted(); // The customer has started talking again.
+      if (afterMs > 0 && isResting(model)) throw new Error(`${model} has reached its limit`);
+      return request(model, body, AbortSignal.any([signal, stop]));
+    },
   });
-  const stillSlow = new Promise<void>((resolve) => void setTimeout(resolve, THIRD_TRY_AFTER_MS));
-  const askAfter = async (wait: Promise<void>, model: string) => {
-    await wait;
-    if (answered || signal.aborted) throw new Error('not needed');
-    return ask(model);
-  };
+  const tries = [ask(best, 0), ask(second, SECOND_TRY_AFTER_MS), ask(best, SECOND_TRY_AFTER_MS), ask(third, THIRD_TRY_AFTER_MS)];
+  if (last) tries.push(ask(last, LAST_TRY_AFTER_MS));
+  return firstAnswer(tries, GIVE_UP_AFTER_MS);
+}
 
-  try {
-    const winner = await Promise.any([
-      first,
-      askAfter(slowOrFailed, MAIN_MODEL),
-      askAfter(slowOrFailed, BACKUP_MODEL),
-      askAfter(stillSlow, MAIN_MODEL),
-    ]);
-    for (const attempt of attempts) if (attempt !== winner.attempt) attempt.abort();
-    return winner.response;
-  } finally {
-    answered = true;
-    clearTimeout(giveUp);
-  }
+// A model that has reached its free limit says how long to wait. Until then we
+// skip it, instead of losing time on every reply.
+const restingUntil = new Map<string, number>();
+const isResting = (model: string) => Date.now() < (restingUntil.get(model) ?? 0);
+
+// The models that can answer now, best first. If all are resting, try them anyway.
+function usableModels() {
+  const ready = MODELS.filter((model) => !isResting(model));
+  return (ready.length > 0 ? ready : MODELS) as [string, ...string[]];
+}
+
+// Gemini writes the wait as "retryDelay": "58912s".
+export const secondsToWait = (error: string) => Number(error.match(/"retryDelay":\s*"([\d.]+)s"/)?.[1] ?? 0);
+
+async function problemWith(model: string, response: Response) {
+  const text = await response.text();
+  if (response.status === 429) restingUntil.set(model, Date.now() + secondsToWait(text) * 1000);
+  return new Error(`${model} ${response.status} ${text.slice(0, 300)}`);
 }
 
 async function request(model: string, body: string, signal: AbortSignal): Promise<Response> {
@@ -171,17 +174,17 @@ async function request(model: string, body: string, signal: AbortSignal): Promis
     signal,
   });
   if (response.ok) return response;
-  const problem = `${model} ${response.status} ${(await response.text()).slice(0, 300)}`;
-  console.error(problem);
-  throw new Error(problem);
+  const problem = await problemWith(model, response);
+  console.error(problem.message);
+  throw problem;
 }
 
 const JSON_TIMEOUT_MS = 12_000;
 
 // Asks for one complete answer in a fixed format. Used after a call, when a
-// few seconds do not matter, so the second model is only tried if the first fails.
+// few seconds do not matter, so the next model is only tried if one fails.
 // 3.5 goes first here: it judged calls better in testing, and each model has its
-// own limit, so this leaves the main model free for live conversations.
+// own limit, so this leaves the best one free for live conversations.
 export async function askForJson(instructions: string, input: string, schema: object): Promise<unknown> {
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: instructions }] },
@@ -196,14 +199,18 @@ export async function askForJson(instructions: string, input: string, schema: ob
       body,
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     });
-    if (!response.ok) throw new Error(`${model} ${response.status} ${(await response.text()).slice(0, 300)}`);
+    if (!response.ok) throw await problemWith(model, response);
     const parts: Part[] = (await response.json()).candidates?.[0]?.content?.parts ?? [];
     return JSON.parse(parts.filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
   };
-  try {
-    return await ask(BACKUP_MODEL);
-  } catch (error) {
-    console.error('Trying the other model:', error);
-    return ask(MAIN_MODEL);
+  let problem: unknown;
+  for (const model of [...usableModels()].sort((a, b) => Number(b === JUDGE_MODEL) - Number(a === JUDGE_MODEL))) {
+    try {
+      return await ask(model);
+    } catch (error) {
+      console.error('Trying the next model:', error);
+      problem = error;
+    }
   }
+  throw problem;
 }
