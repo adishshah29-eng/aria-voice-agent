@@ -46,8 +46,7 @@ export interface Shot {
   width: number;
   height: number;
   samples: number; // How many pictures to average.
-  zoom?: number; // Moves closer, for the small pictures in the shop.
-  centred?: boolean;
+  zoom?: number; // Moves closer.
   talk?: 'shade' | 'sun' | 'drift'; // The call screen: out of focus, with or without window light.
 }
 
@@ -220,12 +219,11 @@ export async function openStudio(canvas: HTMLCanvasElement) {
     sun.shadow.map = null;
   }
 
-  async function take({ p, width, height, samples, zoom = 1, centred = false, talk }: Shot) {
+  async function take({ p, width, height, samples, zoom = 1, talk }: Shot) {
     resize(width, height);
     const portrait = width < height;
     const view = viewAt(p, portrait ? 'portrait' : 'landscape');
     view.distance /= zoom;
-    if (centred) view.shiftX = view.shiftY = 0;
     look.set(view.x, view.y, talk ? 3.4 : 0.55); // Focus on the labels. On a call, focus in front of everything.
     eye.set(view.x, view.y + view.distance * view.rise, view.distance);
     setHour(p, talk !== undefined);

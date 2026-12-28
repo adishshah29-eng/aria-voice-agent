@@ -2,6 +2,7 @@ import { clamp, FORMATS, FRAME_COUNT, FRAMES_PER_STOP, LAST, TAN, viewAt, type F
 
 const PLAIN = 2; // Frames this close together are joined by moving them, not just by fading.
 const READY = 9; // How many frames to keep unpacked on each side of the current one.
+const UNPACKS = 4; // How many frames to unpack at once. More would hold up the scrolling.
 const DOWNLOADS = 8; // How many frames to fetch at once.
 const LABELS = 0.55; // How far in front of the shelf's middle line the labels are, in scene units.
 
@@ -32,7 +33,7 @@ export function createFilm(canvas: HTMLCanvasElement, format: Format) {
   // Unpacking a picture takes a few milliseconds, so the browser does it ahead of time, off the main thread.
   async function unpack(frame: number) {
     const file = packed.get(frame);
-    if (!file || ready.has(frame) || unpacking.has(frame)) return;
+    if (!file || ready.has(frame) || unpacking.has(frame) || unpacking.size >= UNPACKS) return;
     unpacking.add(frame);
     const picture = await createImageBitmap(file).catch(() => null);
     unpacking.delete(frame);
@@ -41,6 +42,7 @@ export function createFilm(canvas: HTMLCanvasElement, format: Format) {
     ready.set(frame, picture);
     const near = Math.abs(frame - position * FRAMES_PER_STOP) <= PLAIN + 1;
     if (near || isStop(frame)) draw();
+    keepNearbyReady(); // Carries on with the next closest frame.
   }
 
   function keepNearbyReady() {
@@ -49,6 +51,8 @@ export function createFilm(canvas: HTMLCanvasElement, format: Format) {
       void unpack(now + away);
       if (away) void unpack(now - away);
     }
+    // Once those are done, the stops are unpacked too.
+    for (let stop = 0; stop <= lastFrame; stop += FRAMES_PER_STOP) void unpack(stop);
     // Unpacked pictures are large, so far ones are dropped. Stops stay, as something to show after a jump.
     for (const [frame, picture] of ready) {
       if (isStop(frame) || Math.abs(frame - now) <= READY + 3) continue;
@@ -139,7 +143,7 @@ export function createFilm(canvas: HTMLCanvasElement, format: Format) {
         const answer = await fetch(`/pictures/${format}/${String(frame).padStart(3, '0')}.webp`, { signal: stopped.signal });
         if (!answer.ok) throw new Error(`Picture ${frame} answered ${answer.status}`);
         packed.set(frame, await answer.blob());
-        if (isStop(frame) || Math.abs(frame - position * FRAMES_PER_STOP) <= READY) void unpack(frame);
+        keepNearbyReady();
       } catch (error) {
         // One missing frame is filled in by its neighbours.
         if (!stopped.signal.aborted) console.warn(error);

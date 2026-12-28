@@ -2,7 +2,9 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { SplitText } from 'gsap/SplitText';
 import { createFilm } from './film.ts';
-import { LAST, minutesAt } from './journey.ts';
+import { LAST } from './journey.ts';
+import { TURN_ANGLE, TURNING } from './turn.ts';
+import { createTurner } from './turner.ts';
 
 gsap.registerPlugin(ScrollTrigger, SplitText);
 ScrollTrigger.config({ ignoreMobileResize: true }); // A phone's address bar hiding is not a resize.
@@ -10,32 +12,6 @@ ScrollTrigger.config({ ignoreMobileResize: true }); // A phone's address bar hid
 const root = document.documentElement;
 const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const shots = gsap.utils.toArray<HTMLElement>('.shot');
-const hours = gsap.utils.toArray<HTMLElement>('.day a');
-const clock = find('.day time');
-const moveMarker = gsap.quickSetter('.day i', 'scaleX');
-
-function timeOfDay(minutes: number) {
-  const rounded = Math.round(minutes / 5) * 5;
-  const hour = ((Math.floor(rounded / 60) + 11) % 12) + 1;
-  return `${hour}:${String(rounded % 60).padStart(2, '0')} ${rounded < 720 ? 'am' : 'pm'}`;
-}
-
-// Runs whenever the camera moves, so the clock and colours always match the picture.
-let shownTime = '';
-let shownStop = -1;
-function showHour(p: number) {
-  root.classList.toggle('dark', p > 4.45); // Night: the words turn light.
-  moveMarker(Math.min(1, (p + 0.5) / LAST));
-  const time = timeOfDay(minutesAt(p));
-  if (time !== shownTime) clock.textContent = shownTime = time;
-  const stop = Math.round(p);
-  if (stop === shownStop) return;
-  shownStop = stop;
-  hours.forEach((link, i) => {
-    if (i === stop) link.setAttribute('aria-current', 'true');
-    else link.removeAttribute('aria-current');
-  });
-}
 
 function animateWords() {
   shots.forEach((shot, i) => {
@@ -46,16 +22,16 @@ function animateWords() {
 
     // Words rise into place: on load for the first screen, and with the scroll after that.
     const enter = gsap.timeline(
-      i === 0 ? { delay: 0.2, defaults: { duration: 1.1, ease: 'expo.out' } } : { scrollTrigger: { trigger: shot, start: 'top 62%', end: 'top 8%', scrub: 0.4 } },
+      i === 0 ? { delay: 0.2, defaults: { duration: 1.1, ease: 'expo.out' } } : { scrollTrigger: { trigger: shot, start: 'top 65%', end: 'top 8%', scrub: 0.5 } },
     );
     enter.from(lines, { yPercent: 110, stagger: 0.12 });
     enter.from(rest, { autoAlpha: 0, y: 28, stagger: 0.1 }, '<0.25');
 
     gsap.to(copy, {
       autoAlpha: 0,
-      y: 80, // Holds the words back a little, so they fade before they reach the logo.
+      y: -50,
       ease: 'none',
-      scrollTrigger: { trigger: shot, start: 'top -5%', end: 'top -32%', scrub: 0.3 },
+      scrollTrigger: { trigger: shot, start: 'top -18%', end: 'top -58%', scrub: 0.5 },
     });
   });
 
@@ -73,41 +49,54 @@ function animateWords() {
   });
 }
 
-// On a computer, a picture of the product follows the pointer along the price list,
-// in the free space between the names and the prices.
-function followPointer() {
+// On a computer, the product itself floats beside the price list and turns with the pointer.
+function showProducts() {
   const peek = find('.peek');
-  const pictures = gsap.utils.toArray<HTMLElement>('.peek img');
   const list = find('.shop ul');
-  const x = gsap.quickTo(peek, 'x', { duration: 0.6, ease: 'power3' });
-  const y = gsap.quickTo(peek, 'y', { duration: 0.6, ease: 'power3' });
-  const move = (event: PointerEvent) => {
-    x(innerWidth * 0.74 + (event.clientX / innerWidth - 0.5) * 70);
-    y(event.clientY);
+  const turner = createTurner(find<HTMLCanvasElement>('.peek canvas'));
+  const pose = { turn: 0 };
+  const turnTo = gsap.quickTo(pose, 'turn', { duration: 1, ease: 'power3', onUpdate: () => turner.turnTo(pose.turn) });
+  const moveX = gsap.quickTo(peek, 'x', { duration: 0.8, ease: 'power3' });
+  const moveY = gsap.quickTo(peek, 'y', { duration: 0.8, ease: 'power3' });
+  const listening = new AbortController();
+  const { signal } = listening;
+  let row = -1;
+
+  const follow = (event: PointerEvent) => {
+    const across = event.clientX / innerWidth - 0.5; // -0.5 at the left edge, 0.5 at the right.
+    turnTo(across * 2 * TURN_ANGLE);
+    // It stays in the free space between the names and the prices.
+    moveX(innerWidth * 0.74 + across * 50);
+    moveY(Math.min(event.clientY, innerHeight - peek.offsetHeight * 0.47)); // Never cut off at the bottom.
   };
-  const show = () => gsap.to(peek, { autoAlpha: 1, scale: 1, duration: 0.4, ease: 'power3.out' });
-  const hide = () => gsap.to(peek, { autoAlpha: 0, scale: 0.9, duration: 0.3 });
-  const choose = (event: PointerEvent) => {
-    const row = [...list.children].findIndex((item) => item.contains(event.target as Node));
-    if (row >= 0) pictures.forEach((picture, i) => picture.classList.toggle('chosen', i === row));
-  };
-  gsap.set(peek, { xPercent: -50, yPercent: -50, scale: 0.9 });
-  list.addEventListener('pointermove', move);
-  list.addEventListener('pointerover', choose);
-  list.addEventListener('pointerenter', show);
-  list.addEventListener('pointerleave', hide);
+  gsap.set(peek, { xPercent: -50, yPercent: -55, x: innerWidth * 0.74, y: innerHeight / 2, scale: 0.85 });
+  list.addEventListener('pointermove', follow, { signal });
+  list.addEventListener('pointerover', (event) => {
+    const next = [...list.children].findIndex((item) => item.contains(event.target as Node));
+    const name = TURNING[next];
+    if (!name || next === row) return;
+    // A new product swings in from the side the pointer came from.
+    const swing = next > row ? -TURN_ANGLE : TURN_ANGLE;
+    row = next;
+    turner.choose(name);
+    turnTo((event.clientX / innerWidth - 0.5) * 2 * TURN_ANGLE, swing);
+    gsap.fromTo(peek, { scale: 0.88 }, { scale: 1, duration: 0.7, ease: 'back.out(1.6)' });
+  }, { signal });
+  list.addEventListener('pointerenter', () => gsap.to(peek, { autoAlpha: 1, duration: 0.3 }), { signal });
+  list.addEventListener('pointerleave', () => {
+    row = -1;
+    gsap.to(peek, { autoAlpha: 0, duration: 0.3 });
+  }, { signal });
+  // Starts downloading a little before the list comes into view.
+  ScrollTrigger.create({ trigger: list, start: 'top 250%', once: true, onEnter: () => void turner.load() });
   return () => {
-    list.removeEventListener('pointermove', move);
-    list.removeEventListener('pointerover', choose);
-    list.removeEventListener('pointerenter', show);
-    list.removeEventListener('pointerleave', hide);
+    listening.abort();
+    turner.destroy();
   };
 }
 
 await document.fonts.ready; // Lines can only be split once the real letters are in.
 
-// The timeline belongs to the journey, so it leaves as soon as the shop starts to appear.
-ScrollTrigger.create({ trigger: '.shop', start: 'top 99%', end: 'max', toggleClass: { targets: root, className: 'journey-over' } });
 // Once the shop reaches the top, the header sits on plain paper.
 ScrollTrigger.create({ trigger: '.shop', start: 'top 12%', end: 'max', toggleClass: { targets: root, className: 'solid' } });
 
@@ -126,20 +115,20 @@ gsap.matchMedia().add(
       // People who ask for less motion see still pictures, one per product.
       const p = calm ? Math.round(camera.p) : camera.p;
       film.show(p);
-      showHour(p);
+      root.classList.toggle('dark', p > 4.45); // Night: the words turn light.
     };
     gsap.to(camera, {
       p: LAST,
       ease: 'none',
       onUpdate: update,
-      scrollTrigger: { trigger: shots[0], start: 'top top', endTrigger: shots[LAST], end: 'top top', scrub: calm ? true : 0.6 },
+      scrollTrigger: { trigger: shots[0], start: 'top top', endTrigger: shots[LAST], end: 'top top', scrub: calm ? true : 0.9 },
     });
     update();
     if (!calm) animateWords();
-    const stopFollowing = conditions?.pointer && !calm ? followPointer() : undefined;
+    const hideProducts = conditions?.pointer && !calm ? showProducts() : undefined;
     return () => {
       film.destroy();
-      stopFollowing?.();
+      hideProducts?.();
     };
   },
 );

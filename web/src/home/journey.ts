@@ -13,9 +13,6 @@ export const FORMATS = {
 };
 export type Format = keyof typeof FORMATS;
 
-// The time of day at each stop, in minutes after midnight.
-const MINUTES = [360, 420, 450, 765, 1125, 1350, 1380];
-
 // Where each stop is along the shelf, in scene units.
 export const PLACES = [0, 11, 20, 29, 38, 49, 64];
 
@@ -65,9 +62,4 @@ export function viewAt(p: number, format: Format) {
   const to = stopView(Math.min(LAST, stop + 1), format);
   for (const key of ['x', 'y', 'distance', 'rise', 'shiftX', 'shiftY'] as const) from[key] = mix(from[key], to[key], t);
   return from;
-}
-
-export function minutesAt(p: number) {
-  const stop = Math.min(LAST, Math.floor(p));
-  return mix(MINUTES[stop]!, MINUTES[Math.min(LAST, stop + 1)]!, ease(p - stop));
 }

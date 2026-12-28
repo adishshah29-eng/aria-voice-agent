@@ -9,7 +9,7 @@ const PAGE = 'http://localhost:5173';
 createServer(async (request, response) => {
   response.setHeader('Access-Control-Allow-Origin', PAGE);
   const name = request.url?.slice(1) ?? '';
-  const allowed = /^(landscape|portrait|talk|small)\/[a-z0-9]+$/.test(name);
+  const allowed = /^(landscape|portrait|talk|spin)\/[a-z0-9-]+$/.test(name);
   if (request.method !== 'POST' || request.headers.origin !== PAGE || !allowed) {
     response.writeHead(400).end();
     return;
