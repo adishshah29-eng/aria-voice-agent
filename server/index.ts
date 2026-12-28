@@ -1,6 +1,8 @@
 import express from 'express';
 import path from 'node:path';
+import { WebSocketServer } from 'ws';
 import type { HealthResponse } from '../shared/types.ts';
+import { handleCall } from './call.ts';
 
 const app = express();
 // The dev script passes a fixed port; hosting platforms set PORT.
@@ -19,4 +21,8 @@ app.get('/api/health', (_req, res) => {
 // In production this server also serves the built web app.
 app.use(express.static(path.join(import.meta.dirname, '../web/dist')));
 
-app.listen(port, () => console.log(`Server running on http://localhost:${port}`));
+const server = app.listen(port, () => console.log(`Server running on http://localhost:${port}`));
+
+// Each Start Call opens one WebSocket here.
+const calls = new WebSocketServer({ server, path: '/ws/call' });
+calls.on('connection', handleCall);

@@ -1,28 +1,30 @@
-import { useEffect, useState } from 'react';
-import type { HealthResponse } from '../../shared/types.ts';
+import { useCall } from './useCall.ts';
+
+const STATUS_LABELS = { idle: 'Not on a call', connecting: 'Connecting...', listening: 'Listening' };
 
 export function App() {
-  const [status, setStatus] = useState('Connecting to the server...');
-
-  useEffect(() => {
-    fetch('/api/health')
-      .then((res) => {
-        if (!res.ok) throw new Error(`Server returned ${res.status}`);
-        return res.json() as Promise<HealthResponse>;
-      })
-      .then((health) => {
-        const missing = Object.entries(health.providers)
-          .filter(([, isSet]) => !isSet)
-          .map(([name]) => name);
-        setStatus(missing.length ? `Missing API key: ${missing.join(', ')}` : 'Aria is ready.');
-      })
-      .catch(() => setStatus('Cannot reach the server. Please try again shortly.'));
-  }, []);
+  const { status, lines, error, start, end } = useCall();
 
   return (
     <main>
       <h1>Aura Skincare support</h1>
-      <p role="status">{status}</p>
+      <p role="status">{STATUS_LABELS[status]}</p>
+      {status === 'idle' ? (
+        <button type="button" onClick={start}>Start Call</button>
+      ) : (
+        <button type="button" onClick={end}>End Call</button>
+      )}
+      {error && <p role="alert">{error}</p>}
+
+      <h2>Transcript</h2>
+      {lines.length === 0 && <p>What you say will appear here.</p>}
+      <ol className="transcript">
+        {lines.map((line) => (
+          <li key={line.turn} className={line.final ? undefined : 'interim'}>
+            <time>{line.time}</time> <strong>You:</strong> {line.text}
+          </li>
+        ))}
+      </ol>
     </main>
   );
 }

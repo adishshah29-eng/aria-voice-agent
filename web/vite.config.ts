@@ -6,7 +6,10 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    // Send API calls to our own server while developing.
-    proxy: { '/api': 'http://localhost:3001' },
+    // Send API calls and the live call connection to our own server while developing.
+    proxy: {
+      '/api': 'http://localhost:3001',
+      '/ws': { target: 'ws://localhost:3001', ws: true },
+    },
   },
 });

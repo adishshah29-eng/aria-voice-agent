@@ -8,3 +8,20 @@ main {
   margin: 0 auto;
   padding: 2rem 1rem;
 }
+
+.transcript {
+  list-style: none;
+  padding: 0;
+}
+
+.transcript li {
+  margin-bottom: 0.5rem;
+}
+
+.transcript .interim {
+  opacity: 0.6;
+}
+
+[role='alert'] {
+  color: #b00020;
+}
