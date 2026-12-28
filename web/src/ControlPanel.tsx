@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { LANGUAGES, MAX_INSTRUCTIONS, REPLY_LENGTHS, SPEED, TONES, VOICES, type Settings } from '../../shared/settings.ts';
+import { LANGUAGES, MAX_INSTRUCTIONS, REPLY_LENGTHS, SPEED, TEMPLATES, TONES, VOICES, type Settings, type TemplateId } from '../../shared/settings.ts';
 import { useVoicePreview } from './useVoicePreview.ts';
 
 interface Props {
@@ -12,6 +12,11 @@ interface Props {
 export function ControlPanel({ settings, onCall, onChange, onReset }: Props) {
   const { playing, previewError, play, stop } = useVoicePreview();
 
+  const toggleTemplate = (id: TemplateId) =>
+    onChange({
+      templates: settings.templates.includes(id) ? settings.templates.filter((other) => other !== id) : [...settings.templates, id],
+    });
+
   // A preview would be picked up by the microphone and heard as the customer.
   useEffect(() => {
     if (onCall) stop();
@@ -19,16 +24,15 @@ export function ControlPanel({ settings, onCall, onChange, onReset }: Props) {
 
   return (
     <section className="controls" aria-label="Control panel">
-      <h2>How Aria speaks</h2>
-      <p>
-        {onCall
-          ? "Changes apply from Aria's next reply."
-          : 'Changes are saved automatically. You can also change them during a call.'}
-      </p>
+      <header>
+        <h2>How Aria speaks</h2>
+        <button type="button" className="text-button" onClick={onReset}>Reset</button>
+        <p>{onCall ? "Changes apply from Aria's next reply." : 'Changes save by themselves, even during a call.'}</p>
+      </header>
 
-      <label className="field">
+      <label className="field speed">
         <span>
-          Speed: <output>{settings.speed.toFixed(2)}x</output>
+          Speed <output>{settings.speed.toFixed(2)}x</output>
         </span>
         <input
           type="range"
@@ -46,16 +50,18 @@ export function ControlPanel({ settings, onCall, onChange, onReset }: Props) {
         {({ id, name }) => (
           <button
             type="button"
-            className="text-button"
+            className="preview"
             disabled={onCall}
             aria-label={playing === id ? `Stop ${name}` : `Preview ${name}`}
+            title={onCall ? 'Previews are available when you are not on a call.' : `Hear ${name}`}
             onClick={() => (playing === id ? stop() : play(id, settings.speed))}
           >
-            {playing === id ? 'Stop' : 'Preview'}
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <path d={playing === id ? 'M2 2h8v8H2z' : 'M2.5 1v10L11 6z'} />
+            </svg>
           </button>
         )}
       </Choices>
-      {onCall && <small>Previews are available when you are not on a call.</small>}
       {previewError && <p role="alert">{previewError}</p>}
 
       <Choices label="Language" options={LANGUAGES} value={settings.language} onChange={(language) => onChange({ language })} />
@@ -67,21 +73,31 @@ export function ControlPanel({ settings, onCall, onChange, onReset }: Props) {
         onChange={(replyLength) => onChange({ replyLength })}
       />
 
+      <fieldset>
+        <legend>Instructions</legend>
+        <div className="templates">
+          {TEMPLATES.map(({ id, name, text }) => (
+            <label key={id} title={text}>
+              <input type="checkbox" checked={settings.templates.includes(id)} onChange={() => toggleTemplate(id)} />
+              <span>{name}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       <label className="field">
-        <span>Custom instructions</span>
+        <span>Your own instructions</span>
         <textarea
-          rows={3}
+          rows={2}
           maxLength={MAX_INSTRUCTIONS}
-          placeholder="For example: Mention our Diwali offer, 10% off with code GLOW10."
+          placeholder="Type anything else Aria should do."
           value={settings.instructions}
           onChange={(event) => onChange({ instructions: event.target.value })}
         />
         <small>
-          Brand policies always come first. {settings.instructions.length}/{MAX_INSTRUCTIONS}
+          Brand policies always come first. <span>{settings.instructions.length}/{MAX_INSTRUCTIONS}</span>
         </small>
       </label>
-
-      <button type="button" className="text-button" onClick={onReset}>Reset to default</button>
     </section>
   );
 }
@@ -106,13 +122,13 @@ function Choices<Id extends string>({ label, options, value, onChange, children 
       <legend>{label}</legend>
       <div className="choices">
         {options.map((option) => (
-          <span key={option.id} className="choice">
+          <div key={option.id} className="choice">
             <label>
               <input type="radio" name={label} checked={option.id === value} onChange={() => onChange(option.id)} />
               <span>{option.name}</span>
             </label>
             {children?.(option)}
-          </span>
+          </div>
         ))}
       </div>
     </fieldset>

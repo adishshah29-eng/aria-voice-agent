@@ -1,11 +1,6 @@
 import type { CallDetails, TranscriptEntry } from '../../shared/types.ts';
 import { QualityReport } from './QualityReport.tsx';
-
-const TOOL_NAMES: Record<string, string> = {
-  get_order_details: 'Looked up an order',
-  cancel_order: 'Used order cancellation',
-  transfer_to_human: 'Transferred to a human',
-};
+import { toolLabel } from './toolLabel.ts';
 
 const clock = (time: string) => new Date(time).toLocaleTimeString();
 
@@ -29,6 +24,7 @@ export function CallRecord({ details, onClose }: Props) {
 
   return (
     <section className="record" aria-label={`Record of ${record.call_id}`}>
+      <button type="button" className="text-button back" onClick={onClose}>All past calls</button>
       <h2>{record.call_id}</h2>
       <p>
         {waiting && 'Writing the summary...'}
@@ -78,13 +74,12 @@ export function CallRecord({ details, onClose }: Props) {
         <summary>Record as JSON</summary>
         <pre>{JSON.stringify(record, null, 2)}</pre>
       </details>
-      <button type="button" className="text-button" onClick={onClose}>Close record</button>
     </section>
   );
 }
 
 function Entry({ entry }: { entry: TranscriptEntry }) {
-  if (entry.speaker === 'tool') return <em>{TOOL_NAMES[entry.tool] ?? entry.tool}</em>;
+  if (entry.speaker === 'tool') return <em>{toolLabel(entry.tool, entry.result)}</em>;
   if (entry.speaker === 'customer') return <><strong>Customer:</strong> {entry.text}</>;
   return (
     <>

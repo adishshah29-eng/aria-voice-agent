@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { TranscriptLine } from './useCall.ts';
 
+const SPEAKERS = { aria: 'Aria', customer: 'You', tool: 'Action' };
+
 export function Transcript({ lines }: { lines: TranscriptLine[] }) {
   const box = useRef<HTMLDivElement>(null);
 
@@ -25,8 +27,8 @@ export function Transcript({ lines }: { lines: TranscriptLine[] }) {
         <div className="scroll" ref={box} tabIndex={0} role="group" aria-label="Conversation">
           <ol className="transcript">
             {lines.map((line) => (
-              <li key={line.id} className={line.interim ? 'interim' : undefined}>
-                <strong>{line.speaker === 'aria' ? 'Aria' : 'You'}</strong>
+              <li key={line.id} className={line.speaker === 'tool' ? 'action' : line.interim ? 'interim' : undefined}>
+                <strong>{SPEAKERS[line.speaker]}</strong>
                 <div>
                   <p>{line.text}</p>
                   <small>

@@ -3,12 +3,13 @@ import type { Settings } from '../../shared/settings.ts';
 import type { CallStatus, ClientMessage, Handoff, Order, ServerMessage } from '../../shared/types.ts';
 import { microphoneErrorMessage, openMicrophone, type Microphone } from './microphone.ts';
 import { createPlayer, type Player } from './player.ts';
+import { toolLabel } from './toolLabel.ts';
 
 export type PageStatus = 'idle' | 'permission' | 'connecting' | CallStatus;
 
 export interface TranscriptLine {
   id: string;
-  speaker: 'customer' | 'aria';
+  speaker: 'customer' | 'aria' | 'tool';
   text: string;
   time: string;
   interim?: boolean; // The customer is still talking.
@@ -145,6 +146,11 @@ export function useCall(settings: Settings, onOrders: (orders: Order[]) => void,
         case 'aria': {
           const { reply, text, responseMs, interrupted } = message;
           setLines((current) => updateLines(current, { id: `aria-${reply}`, speaker: 'aria', text, responseMs, interrupted }));
+          break;
+        }
+        case 'tool': {
+          const text = toolLabel(message.tool, message.result);
+          setLines((current) => updateLines(current, { id: `tool-${current.length}`, speaker: 'tool', text }));
           break;
         }
         case 'orders':
