@@ -5,8 +5,9 @@ import { WebSocketServer } from 'ws';
 import type { HealthResponse } from '../shared/types.ts';
 import { handleCall, refuseCall } from './call.ts';
 import { cleanSettings } from '../shared/settings.ts';
-import { listOrders, resetOrders } from './orders.ts';
+import { listOrders, resetOrders, restoreCancelled } from './orders.ts';
 import { previewVoice } from './preview.ts';
+import { listCalls, loadCall, loadCancelledOrders, saveCancelledOrders } from './store.ts';
 
 // Gemini's free plan allows 15 replies a minute, which is about three busy calls.
 const MAX_CALLS = 3;
@@ -27,9 +28,20 @@ app.get('/api/health', (_req, res) => {
 
 // The sample orders for the test helper box, including the phone digits testers need.
 app.get('/api/orders', (_req, res) => void res.json(listOrders()));
-app.post('/api/orders/reset', (_req, res) => {
+app.post('/api/orders/reset', async (_req, res) => {
   resetOrders();
+  await saveCancelledOrders([]).catch((error) => console.error('The reset was not saved:', error));
   res.json(listOrders());
+});
+loadCancelledOrders()
+  .then(restoreCancelled)
+  .catch((error) => console.error('Cancelled orders could not be loaded:', error));
+
+app.get('/api/calls', async (_req, res) => void res.json(await listCalls()));
+app.get('/api/calls/:id', async (req, res) => {
+  const call = await loadCall(Number(req.params.id) || 0);
+  if (call) res.json(call);
+  else res.sendStatus(404);
 });
 
 // A short sample of a voice at the chosen speed.

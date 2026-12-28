@@ -183,6 +183,11 @@ export function createTools(events: ToolEvents) {
       if (!heardOrderId || !heardPhone || pair === checkedPair || verified.has(heardOrderId)) return '';
       return `(The customer has now given both order ID ${heardOrderId} and phone digits ${heardPhone}. Use get_order_details with them now.)`;
     },
+    // For the call record. An unverified order counts only if it exists.
+    facts() {
+      const heard = heardOrderId && findOrder(heardOrderId) ? heardOrderId : null;
+      return { orderId: latestOrderId ?? heard, verified: verified.size > 0 };
+    },
     // Call this for every customer message, so a "yes" can be matched to the question before it.
     onCustomerTurn(said: string) {
       customerTurn++;

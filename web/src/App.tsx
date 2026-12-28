@@ -1,7 +1,10 @@
+import { CallHistory } from './CallHistory.tsx';
+import { CallRecord } from './CallRecord.tsx';
 import { ControlPanel } from './ControlPanel.tsx';
 import { TestOrders } from './TestOrders.tsx';
 import { useOrders } from './useOrders.ts';
 import { useCall, type PageStatus } from './useCall.ts';
+import { useCallHistory } from './useCallHistory.ts';
 import { useSettings } from './useSettings.ts';
 
 const STATUS_LABELS: Record<PageStatus, string> = {
@@ -15,7 +18,8 @@ const STATUS_LABELS: Record<PageStatus, string> = {
 export function App() {
   const { orders, ordersError, setOrders, reset } = useOrders();
   const { settings, change, reset: resetSettings } = useSettings();
-  const { status, lines, handoff, notice, error, start, end } = useCall(settings, setOrders);
+  const history = useCallHistory();
+  const { status, lines, handoff, notice, error, start, end } = useCall(settings, setOrders, history.open);
 
   return (
     <main>
@@ -58,6 +62,9 @@ export function App() {
           </li>
         ))}
       </ol>
+
+      {history.openId !== null && <CallRecord details={history.details} onClose={history.close} />}
+      <CallHistory calls={history.calls} error={history.historyError} openId={history.openId} onOpen={history.open} />
 
       <TestOrders orders={orders} error={ordersError} onReset={reset} />
     </main>

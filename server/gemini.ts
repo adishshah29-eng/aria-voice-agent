@@ -168,3 +168,32 @@ async function request(model: string, body: string, signal: AbortSignal): Promis
   console.error(problem);
   throw new Error(problem);
 }
+
+const JSON_TIMEOUT_MS = 12_000;
+
+// Asks for one complete answer in a fixed format. Used after a call, when a
+// few seconds do not matter, so the backup is only tried if the main model fails.
+export async function askForJson(instructions: string, input: string, schema: object): Promise<unknown> {
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: instructions }] },
+    contents: [{ role: 'user', parts: [{ text: input }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: schema },
+  });
+  const ask = async (model: string) => {
+    const response = await fetch(`${API}/${model}:generateContent`, {
+      method: 'POST',
+      headers: headers(),
+      body,
+      signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`${model} ${response.status} ${(await response.text()).slice(0, 300)}`);
+    const parts: Part[] = (await response.json()).candidates?.[0]?.content?.parts ?? [];
+    return JSON.parse(parts.filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
+  };
+  try {
+    return await ask(MAIN_MODEL);
+  } catch (error) {
+    console.error('Trying the backup model:', error);
+    return ask(BACKUP_MODEL);
+  }
+}

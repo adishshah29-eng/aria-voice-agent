@@ -19,6 +19,16 @@ export function resetOrders() {
   orders = structuredClone(SAMPLE_ORDERS);
 }
 
+export const cancelledOrderIds = () => orders.filter((order) => order.status === 'Cancelled').map((order) => order.id);
+
+// Used when the server starts, to bring back orders cancelled before it stopped.
+export function restoreCancelled(ids: string[]) {
+  for (const id of ids) {
+    const order = findOrder(id);
+    if (order) markCancelled(order);
+  }
+}
+
 // The only way an order's status can change. Whoever calls it, the policy still holds.
 export function markCancelled(order: Order): boolean {
   if (order.status !== 'Processing') return false;

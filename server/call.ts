@@ -1,12 +1,14 @@
 import { WebSocket } from 'ws';
 import { cleanSettings, DEFAULT_SETTINGS } from '../shared/settings.ts';
-import { VOICE_SAMPLE_RATE, type ClientMessage, type ServerMessage } from '../shared/types.ts';
+import { VOICE_SAMPLE_RATE, type ClientMessage, type Handoff, type ServerMessage, type TranscriptEntry } from '../shared/types.ts';
 import { openTranscriber } from './deepgram.ts';
 import { streamReply, warmUpGemini, type Message } from './gemini.ts';
 import { checkInLine, farewellLine, goodbyeLine, GREETINGS, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, speaksHindi, systemPrompt, workingLine } from './persona.ts';
-import { listOrders } from './orders.ts';
+import { cancelledOrderIds, listOrders } from './orders.ts';
+import { recordCall } from './records.ts';
 import { warmUpSarvam } from './sarvam.ts';
 import { speak } from './speech.ts';
+import { createCall, saveCancelledOrders } from './store.ts';
 import { createTools } from './tools.ts';
 
 const SILENCE_MS = 8000;
@@ -39,7 +41,10 @@ export function refuseCall(browser: WebSocket) {
 
 // Runs one call: one browser connection from Start Call to End Call.
 export function handleCall(browser: WebSocket) {
-  const history: Message[] = [];
+  const history: Message[] = []; // What Gemini sees.
+  const transcript: TranscriptEntry[] = []; // What the call record keeps.
+  let startedAt = 0;
+  let callId: Promise<number | null> | undefined;
   let settings = DEFAULT_SETTINGS; // The latest from the control panel.
   let settingsReceived = false;
   let transcriberReady = false;
@@ -56,10 +61,30 @@ export function handleCall(browser: WebSocket) {
 
   const inHindi = () => speaksHindi(lastCustomerText, settings.language);
 
+  let handoffNow: Handoff | null = null; // Set while a tool runs, if it hands the call over.
   const tools = createTools({
-    onOrdersChanged: () => send({ type: 'orders', orders: listOrders() }),
-    onHandoff: (handoff) => send({ type: 'handoff', handoff }),
+    onOrdersChanged: () => {
+      send({ type: 'orders', orders: listOrders() });
+      saveCancelledOrders(cancelledOrderIds()).catch((error) => console.error('Cancelled orders were not saved:', error));
+    },
+    onHandoff: (handoff) => {
+      send({ type: 'handoff', handoff });
+      handoffNow = handoff;
+    },
   });
+
+  // Runs a tool and keeps it in the call record.
+  function runTool(name: string, args: Record<string, unknown>) {
+    handoffNow = null;
+    const result = tools.run(name, args);
+    const time = new Date().toISOString();
+    transcript.push({ time, speaker: 'tool', tool: name, result });
+    // Looking up a damaged order also transfers the call, so show that as well.
+    if (handoffNow && name !== 'transfer_to_human') {
+      transcript.push({ time, speaker: 'tool', tool: 'transfer_to_human', result: { transferred: true } });
+    }
+    return result;
+  }
 
   const fail = (message: string, cause: unknown) => {
     console.error(message, cause);
@@ -129,8 +154,12 @@ export function handleCall(browser: WebSocket) {
     }
   }
 
-  // Adds what the customer heard Aria say to Gemini's history.
-  function remember(sentences: string[]) {
+  // Keeps what the customer heard Aria say, for the call record and for Gemini.
+  function remember(reply: Reply, sentences: string[], interrupted: boolean) {
+    if (sentences.length > 0) {
+      const time = new Date(reply.startedAt ?? reply.createdAt).toISOString();
+      transcript.push({ time, speaker: 'aria', text: sentences.join(' '), responseMs: reply.responseMs, interrupted });
+    }
     const text = sentences.filter((sentence) => !isWorkingLine(sentence)).join(' ');
     if (text) history.push({ role: 'model', parts: [{ text }] });
   }
@@ -146,7 +175,7 @@ export function handleCall(browser: WebSocket) {
     send({ type: 'stop-audio' });
     const heardBytes = (Date.now() - reply.startedAt) * BYTES_PER_MS;
     const heard = reply.sentences.filter((s) => s.startsAtByte < heardBytes).map((s) => s.text);
-    remember(heard);
+    remember(reply, heard, true);
     sendReplyText(reply, heard, true);
   }
 
@@ -155,7 +184,7 @@ export function handleCall(browser: WebSocket) {
     const reply = current;
     if (reply?.id !== id) return; // An older reply that was interrupted.
     current = null;
-    remember(reply.sentences.map((s) => s.text));
+    remember(reply, reply.sentences.map((s) => s.text), false);
     if (reply.endsCall) {
       const message =
         reply.endsCall === 'silence' ? 'Aria ended the call because no one was speaking.' : 'The call has ended.';
@@ -179,7 +208,14 @@ export function handleCall(browser: WebSocket) {
   function greet() {
     if (greeted || !settingsReceived || !transcriberReady) return;
     greeted = true;
+    startedAt = Date.now();
     send({ type: 'ready' });
+    // If the database is down, the call still works. It just is not saved.
+    callId = createCall().catch((error) => {
+      console.error('This call will not be saved:', error);
+      return null;
+    });
+    void callId.then((id) => id !== null && send({ type: 'call-id', callId: id }));
     void say(line(GREETINGS[settings.language]), null);
   }
 
@@ -199,6 +235,7 @@ export function handleCall(browser: WebSocket) {
       interrupt();
       lastCustomerText = languageSample(text, lastCustomerText);
       history.push({ role: 'user', parts: [{ text }] });
+      transcript.push({ time: new Date().toISOString(), speaker: 'customer', text });
       tools.onCustomerTurn(text);
       send({ type: 'status', status: 'thinking' });
       const replySettings = settings; // A change halfway through waits for the next reply.
@@ -209,7 +246,7 @@ export function handleCall(browser: WebSocket) {
             history,
             note: () => `${languageNote(lastCustomerText, replySettings)} ${tools.hint()}`,
             tools: tools.declarations,
-            runTool: tools.run,
+            runTool,
             workingLine: workingLine(inHindi(), reply.id),
             fallbackLine: repeatLine(inHindi()),
             onEndCall: () => (reply.endsCall = 'goodbye'),
@@ -222,6 +259,12 @@ export function handleCall(browser: WebSocket) {
     onError: (reason) =>
       fail('Speech recognition is unavailable right now. Please try again shortly.', reason),
   });
+
+  async function save() {
+    const id = await callId;
+    if (id == null) return; // The call never started, or the database is down.
+    await recordCall(id, { startedAt, transcript, settings, ...tools.facts() });
+  }
 
   // Stops a forgotten call from using up credits.
   const callLimit = setTimeout(() => {
@@ -255,9 +298,9 @@ export function handleCall(browser: WebSocket) {
   browser.on('close', () => {
     clearTimeout(silenceTimer);
     clearTimeout(callLimit);
-    current?.stop.abort();
-    current = null;
+    interrupt(); // Also records the part of an unfinished reply that was heard.
     transcriber.close();
+    save().catch((error) => console.error('The call record was not saved:', error));
   });
 }
 

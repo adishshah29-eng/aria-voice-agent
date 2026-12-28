@@ -20,13 +20,14 @@ interface ActiveCall {
   player: Player;
   microphone?: Microphone;
   socket?: WebSocket;
+  id?: number; // The number it will be saved under.
 }
 
 // Waits for typing or dragging to pause before sending new settings.
 const SETTINGS_DELAY_MS = 300;
 
 // Owns one call at a time: the microphone, Aria's voice, the server connection and the transcript.
-export function useCall(settings: Settings, onOrders: (orders: Order[]) => void) {
+export function useCall(settings: Settings, onOrders: (orders: Order[]) => void, onSaved: (callId: number) => void) {
   const [status, setStatus] = useState<PageStatus>('idle');
   const [lines, setLines] = useState<TranscriptLine[]>([]);
   const [handoff, setHandoff] = useState<Handoff | null>(null);
@@ -55,7 +56,9 @@ export function useCall(settings: Settings, onOrders: (orders: Order[]) => void)
   }
 
   function finish(message?: string) {
+    const id = active.current?.id;
     release();
+    if (id !== undefined) onSaved(id);
     setStatus('idle');
     if (message) setError(message);
   }
@@ -100,6 +103,9 @@ export function useCall(settings: Settings, onOrders: (orders: Order[]) => void)
       switch (message.type) {
         case 'ready':
           ready = true;
+          break;
+        case 'call-id':
+          call.id = message.callId;
           break;
         case 'status':
           setStatus(message.status);

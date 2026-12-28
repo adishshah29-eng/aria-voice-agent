@@ -32,6 +32,38 @@ export interface Handoff {
   summary: string;
 }
 
+// One line of a saved call: something said, or a tool Aria used.
+export type TranscriptEntry =
+  | { time: string; speaker: 'customer'; text: string }
+  | { time: string; speaker: 'aria'; text: string; responseMs: number | null; interrupted: boolean }
+  | { time: string; speaker: 'tool'; tool: string; result: Record<string, unknown> };
+
+// The record of a call. The field names follow the brief.
+export interface CallRecord {
+  call_id: string;
+  customer_intent: string;
+  order_id: string | null;
+  customer_verified: boolean;
+  resolution_status: string;
+  tools_used: string[];
+  handed_off_to_human: boolean;
+  language: 'English' | 'Hindi' | 'Hinglish' | 'Unknown';
+  customer_sentiment: string;
+  voice_settings: { speed: number; tone: string; reply_length: string };
+  call_summary: string;
+}
+
+export interface CallDetails {
+  startedAt: string;
+  endedAt: string;
+  // The summary is written after the call ends, so it arrives a little later.
+  summaryState: 'pending' | 'ready' | 'failed';
+  record: CallRecord;
+  transcript: TranscriptEntry[];
+}
+
+export type CallListItem = Omit<CallDetails, 'transcript'> & { id: number };
+
 // Audio is 16-bit mono in both directions, sent as binary messages.
 export const MIC_SAMPLE_RATE = 16000; // browser to server
 export const VOICE_SAMPLE_RATE = 24000; // server to browser
@@ -48,6 +80,8 @@ export type ClientMessage =
 
 export type ServerMessage =
   | { type: 'ready' }
+  // The number this call will be saved under.
+  | { type: 'call-id'; callId: number }
   | { type: 'status'; status: CallStatus }
   // One customer turn. The text keeps updating until `final` is true.
   | { type: 'customer'; turn: number; text: string; final: boolean }
