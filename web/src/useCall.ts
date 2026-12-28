@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CallStatus, ClientMessage, ServerMessage } from '../../shared/types.ts';
+import type { CallStatus, ClientMessage, Handoff, Order, ServerMessage } from '../../shared/types.ts';
 import { microphoneErrorMessage, openMicrophone, type Microphone } from './microphone.ts';
 import { createPlayer, type Player } from './player.ts';
 
@@ -22,9 +22,10 @@ interface ActiveCall {
 }
 
 // Owns one call at a time: the microphone, Aria's voice, the server connection and the transcript.
-export function useCall() {
+export function useCall(onOrders: (orders: Order[]) => void) {
   const [status, setStatus] = useState<PageStatus>('idle');
   const [lines, setLines] = useState<TranscriptLine[]>([]);
+  const [handoff, setHandoff] = useState<Handoff | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The current call. Events from any older call are ignored.
@@ -51,6 +52,7 @@ export function useCall() {
     active.current = call;
     setStatus('connecting');
     setLines([]);
+    setHandoff(null);
     setNotice(null);
     setError(null);
 
@@ -96,6 +98,12 @@ export function useCall() {
           setLines((current) => updateLines(current, { id: `aria-${reply}`, speaker: 'aria', text, responseMs, interrupted }));
           break;
         }
+        case 'orders':
+          onOrders(message.orders);
+          break;
+        case 'handoff':
+          setHandoff(message.handoff);
+          break;
         case 'reply-sent':
           call.player.onceFinished(() => tell(socket, { type: 'played', reply: message.reply }));
           break;
@@ -125,7 +133,7 @@ export function useCall() {
   // Release the microphone if the page component goes away.
   useEffect(() => release, []);
 
-  return { status, lines, notice, error, start, end };
+  return { status, lines, handoff, notice, error, start, end };
 }
 
 function tell(socket: WebSocket, message: ClientMessage) {

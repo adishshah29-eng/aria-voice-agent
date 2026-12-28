@@ -1,3 +1,5 @@
+import { TestOrders } from './TestOrders.tsx';
+import { useOrders } from './useOrders.ts';
 import { useCall, type PageStatus } from './useCall.ts';
 
 const STATUS_LABELS: Record<PageStatus, string> = {
@@ -9,7 +11,8 @@ const STATUS_LABELS: Record<PageStatus, string> = {
 };
 
 export function App() {
-  const { status, lines, notice, error, start, end } = useCall();
+  const { orders, ordersError, setOrders, reset } = useOrders();
+  const { status, lines, handoff, notice, error, start, end } = useCall(setOrders);
 
   return (
     <main>
@@ -23,6 +26,22 @@ export function App() {
       {notice && <p>{notice}</p>}
       {error && <p role="alert">{error}</p>}
 
+      {handoff && (
+        <section aria-label="Handed over to a human">
+          <h2>Handed over to a human</h2>
+          <dl>
+            <dt>Customer</dt>
+            <dd>{handoff.customer}</dd>
+            <dt>Order</dt>
+            <dd>{handoff.orderId ?? 'Not given'}</dd>
+            <dt>Reason</dt>
+            <dd>{handoff.reason}</dd>
+            <dt>Summary</dt>
+            <dd>{handoff.summary}</dd>
+          </dl>
+        </section>
+      )}
+
       <h2>Transcript</h2>
       {lines.length === 0 && <p>Your conversation with Aria will appear here.</p>}
       <ol className="transcript">
@@ -34,6 +53,8 @@ export function App() {
           </li>
         ))}
       </ol>
+
+      <TestOrders orders={orders} error={ordersError} onReset={reset} />
     </main>
   );
 }

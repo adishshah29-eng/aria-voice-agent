@@ -25,3 +25,14 @@ main {
 [role='alert'] {
   color: #b00020;
 }
+
+.table-scroll {
+  overflow-x: auto;
+  margin-bottom: 1rem;
+}
+
+th,
+td {
+  padding: 0.25rem 1rem 0.25rem 0;
+  text-align: left;
+}

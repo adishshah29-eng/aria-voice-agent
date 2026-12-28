@@ -1,22 +1,37 @@
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
-const MAIN_MODEL = 'gemini-3.5-flash-lite';
+// In testing, 3.1 kept to our language and honesty rules better than 3.5.
+const MAIN_MODEL = 'gemini-3.1-flash-lite';
 // Asked as well if the main model is slow, busy or over its limit.
-const BACKUP_MODEL = 'gemini-3.1-flash-lite';
+const BACKUP_MODEL = 'gemini-3.5-flash-lite';
 const BACKUP_AFTER_MS = 800;
 const GIVE_UP_AFTER_MS = 8000;
 
-export interface ChatMessage {
-  role: 'user' | 'model';
-  text: string;
+const MAX_ROUNDS = 4; // A reply can use tools a few times, but never forever.
+
+interface Part {
+  text?: string;
+  thought?: boolean;
+  functionCall?: { id?: string; name: string; args?: Record<string, unknown> };
+  functionResponse?: { id?: string; name: string; response: Record<string, unknown> };
 }
 
-// Lets Aria hang up. Our server ends the call only after her goodbye has been heard.
-const END_CALL_TOOL = {
-  name: 'end_call',
-  description:
-    'Ends the call. Only for a customer who says goodbye or says they need nothing else. ' +
-    'Never for "thank you" or "okay" alone.',
-};
+// One entry in the conversation, in Gemini's own format.
+export interface Message {
+  role: 'user' | 'model';
+  parts: Part[];
+}
+
+interface ReplyOptions {
+  systemPrompt: string;
+  history: Message[]; // Tool calls and their results are added to this.
+  note: () => string; // An instruction for this step only, so it is not kept in the history.
+  tools: () => object[]; // Asked for each time, because they can change during a call.
+  runTool: (name: string, args: Record<string, unknown>) => Record<string, unknown>;
+  workingLine: string; // Said while a tool runs, if Aria has not said anything yet.
+  fallbackLine: string; // Said if Gemini never gives a proper answer.
+  onEndCall: () => void;
+  signal: AbortSignal;
+}
 
 const headers = () => ({
   'x-goog-api-key': process.env.GEMINI_API_KEY ?? '',
@@ -31,22 +46,52 @@ export function warmUpGemini() {
     .catch(() => {}); // A real problem will show up on the first reply.
 }
 
-// Yields Aria's reply piece by piece as Gemini writes it.
-// `note` is an instruction for this reply only, so it is not kept in the history.
-export async function* streamReply(
-  systemPrompt: string,
-  history: ChatMessage[],
-  note: string,
-  signal: AbortSignal,
-  onEndCall: () => void,
-) {
-  const contents = history.map(({ role, text }) => ({ role, parts: [{ text }] }));
-  contents.at(-1)?.parts.push({ text: note });
+// Yields Aria's reply piece by piece as Gemini writes it. If Gemini asks for a
+// tool, we run it, give Gemini the result and let it carry on.
+export async function* streamReply(options: ReplyOptions) {
+  const { history, signal } = options;
+  let said = '';
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const toolParts: Part[] = [];
+    let wroteText = false;
+    for await (const part of askGemini(options)) {
+      if (part.functionCall) toolParts.push(part);
+      else if (part.text && !part.thought) {
+        said += part.text;
+        wroteText = true;
+        yield part.text;
+      }
+    }
+
+    const calls = toolParts.filter((part) => part.functionCall?.name !== 'end_call');
+    if (calls.length < toolParts.length) options.onEndCall();
+    if (calls.length === 0) {
+      if (wroteText || calls.length < toolParts.length) return;
+      continue; // Gemini occasionally returns nothing, so ask again.
+    }
+
+    signal.throwIfAborted(); // Never act on a request the customer has already talked over.
+    const results = calls.map(({ functionCall }): Part => {
+      const { id, name, args = {} } = functionCall!;
+      return { functionResponse: { id, name, response: options.runTool(name, args) } };
+    });
+    history.push({ role: 'model', parts: calls }, { role: 'user', parts: results });
+
+    if (!said) yield (said = options.workingLine);
+    yield ' '; // Keeps the next sentence separate from this one.
+  }
+  console.error('Gemini never finished its reply.');
+  yield options.fallbackLine;
+}
+
+async function* askGemini({ systemPrompt, history, note, tools, signal }: ReplyOptions): AsyncGenerator<Part> {
+  const contents = history.map(({ role, parts }) => ({ role, parts: [...parts] }));
+  contents.at(-1)?.parts.push({ text: note() });
   const response = await startReply(
     JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
-      tools: [{ functionDeclarations: [END_CALL_TOOL] }],
+      tools: [{ functionDeclarations: tools() }],
       generationConfig: { thinkingConfig: { thinkingLevel: 'minimal' }, maxOutputTokens: 400 },
     }),
     signal,
@@ -58,10 +103,7 @@ export async function* streamReply(
     if (!line.startsWith('data:')) continue;
     const candidate = JSON.parse(line.slice(5)).candidates?.[0];
     finishReason = candidate?.finishReason ?? finishReason;
-    for (const part of candidate?.content?.parts ?? []) {
-      if (part.functionCall?.name === END_CALL_TOOL.name) onEndCall();
-      if (part.text && !part.thought) yield part.text as string;
-    }
+    yield* candidate?.content?.parts ?? [];
   }
   if (finishReason !== 'STOP') console.error('Gemini reply was cut short:', finishReason ?? 'connection ended');
 }

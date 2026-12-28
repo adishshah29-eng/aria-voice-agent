@@ -4,6 +4,7 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import type { HealthResponse } from '../shared/types.ts';
 import { handleCall, refuseCall } from './call.ts';
+import { listOrders, resetOrders } from './orders.ts';
 
 // Gemini's free plan allows 15 replies a minute, which is about three busy calls.
 const MAX_CALLS = 3;
@@ -20,6 +21,13 @@ app.get('/api/health', (_req, res) => {
   };
   const body: HealthResponse = { ok: Object.values(providers).every(Boolean), providers };
   res.json(body);
+});
+
+// The sample orders for the test helper box, including the phone digits testers need.
+app.get('/api/orders', (_req, res) => void res.json(listOrders()));
+app.post('/api/orders/reset', (_req, res) => {
+  resetOrders();
+  res.json(listOrders());
 });
 
 // In production this server also serves the built web app.

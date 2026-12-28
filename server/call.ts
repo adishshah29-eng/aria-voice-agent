@@ -1,10 +1,12 @@
 import { WebSocket } from 'ws';
 import { VOICE_SAMPLE_RATE, type ClientMessage, type ServerMessage } from '../shared/types.ts';
 import { openTranscriber } from './deepgram.ts';
-import { streamReply, warmUpGemini, type ChatMessage } from './gemini.ts';
-import { checkInLine, farewellLine, goodbyeLine, GREETING, languageNote, repeatLine, saidGoodbye, SYSTEM_PROMPT } from './persona.ts';
+import { streamReply, warmUpGemini, type Message } from './gemini.ts';
+import { checkInLine, farewellLine, goodbyeLine, GREETING, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, SYSTEM_PROMPT, workingLine } from './persona.ts';
+import { listOrders } from './orders.ts';
 import { warmUpSarvam } from './sarvam.ts';
 import { speak } from './speech.ts';
+import { createTools } from './tools.ts';
 
 const SILENCE_MS = 8000;
 const MAX_CALL_MS = 10 * 60 * 1000;
@@ -36,8 +38,8 @@ export function refuseCall(browser: WebSocket) {
 
 // Runs one call: one browser connection from Start Call to End Call.
 export function handleCall(browser: WebSocket) {
-  const history: ChatMessage[] = [];
-  let lastCustomerText = '';
+  const history: Message[] = [];
+  let lastCustomerText = ''; // Decides which language Aria uses.
   let current: Reply | null = null; // What Aria is thinking about or saying now.
   let replyCount = 0;
   let checkedIn = false;
@@ -46,6 +48,11 @@ export function handleCall(browser: WebSocket) {
   const send = (message: ServerMessage) => {
     if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify(message));
   };
+
+  const tools = createTools({
+    onOrdersChanged: () => send({ type: 'orders', orders: listOrders() }),
+    onHandoff: (handoff) => send({ type: 'handoff', handoff }),
+  });
 
   const fail = (message: string, cause: unknown) => {
     console.error(message, cause);
@@ -115,6 +122,12 @@ export function handleCall(browser: WebSocket) {
     }
   }
 
+  // Adds what the customer heard Aria say to Gemini's history.
+  function remember(sentences: string[]) {
+    const text = sentences.filter((sentence) => !isWorkingLine(sentence)).join(' ');
+    if (text) history.push({ role: 'model', parts: [{ text }] });
+  }
+
   // Cancels whatever Aria is thinking or saying, and remembers only what was heard.
   function interrupt() {
     clearTimeout(silenceTimer);
@@ -126,7 +139,7 @@ export function handleCall(browser: WebSocket) {
     send({ type: 'stop-audio' });
     const heardBytes = (Date.now() - reply.startedAt) * BYTES_PER_MS;
     const heard = reply.sentences.filter((s) => s.startsAtByte < heardBytes).map((s) => s.text);
-    if (heard.length > 0) history.push({ role: 'model', text: heard.join(' ') });
+    remember(heard);
     sendReplyText(reply, heard, true);
   }
 
@@ -135,7 +148,7 @@ export function handleCall(browser: WebSocket) {
     const reply = current;
     if (reply?.id !== id) return; // An older reply that was interrupted.
     current = null;
-    history.push({ role: 'model', text: reply.sentences.map((s) => s.text).join(' ') });
+    remember(reply.sentences.map((s) => s.text));
     if (reply.endsCall) {
       const message =
         reply.endsCall === 'silence' ? 'Aria ended the call because no one was speaking.' : 'The call has ended.';
@@ -169,12 +182,23 @@ export function handleCall(browser: WebSocket) {
       send({ type: 'customer', turn, text, final });
       if (!final) return;
       interrupt();
-      lastCustomerText = text;
-      history.push({ role: 'user', text });
+      lastCustomerText = languageSample(text, lastCustomerText);
+      history.push({ role: 'user', parts: [{ text }] });
+      tools.onCustomerTurn(text);
       send({ type: 'status', status: 'thinking' });
       void say(
         (reply) =>
-          streamReply(SYSTEM_PROMPT, history, languageNote(text), reply.stop.signal, () => (reply.endsCall = 'goodbye')),
+          streamReply({
+            systemPrompt: SYSTEM_PROMPT,
+            history,
+            note: () => `${languageNote(lastCustomerText)} ${tools.hint()}`,
+            tools: tools.declarations,
+            runTool: tools.run,
+            workingLine: workingLine(lastCustomerText, reply.id),
+            fallbackLine: repeatLine(lastCustomerText),
+            onEndCall: () => (reply.endsCall = 'goodbye'),
+            signal: reply.stop.signal,
+          }),
         Date.now() - silenceMs,
         saidGoodbye(text) ? 'goodbye' : null,
       );
