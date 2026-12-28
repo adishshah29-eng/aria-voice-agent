@@ -5,6 +5,7 @@ import { speechLanguage } from './persona.ts';
 export type SpeechStyle = Pick<Settings, 'voice' | 'speed'>;
 
 const START_TIMEOUT_MS = 6000;
+const RETRY_WITHIN_MS = 2000;
 
 // Opens the connection early so the first sentence is not slowed down by it.
 export function warmUpSarvam() {
@@ -14,7 +15,20 @@ export function warmUpSarvam() {
 }
 
 // Asks Sarvam to speak one sentence. The audio streams in as it is generated.
-export async function synthesize(
+export async function synthesize(text: string, style: SpeechStyle, signal: AbortSignal) {
+  const askedAt = Date.now();
+  try {
+    return await requestSpeech(text, style, signal);
+  } catch (error) {
+    // Most failures are brief, so try once more. A slow failure has already
+    // kept the customer waiting too long.
+    if (signal.aborted || Date.now() - askedAt > RETRY_WITHIN_MS) throw error;
+    console.error('Sarvam failed, trying once more:', error);
+    return requestSpeech(text, style, signal);
+  }
+}
+
+async function requestSpeech(
   text: string,
   { voice, speed }: SpeechStyle,
   signal: AbortSignal,

@@ -154,5 +154,9 @@ const allWorkingLines = new Set(Object.values(WORKING_LINES).flat());
 // Kept out of Gemini's history, or it starts saying them by itself.
 export const isWorkingLine = (sentence: string) => allWorkingLines.has(sentence);
 
+// Said the first time Gemini fails, so one brief problem does not end the call.
+export const troubleLine = (hindi: boolean) =>
+  hindi ? 'Sorry, मुझे एक छोटी सी technical problem आ रही है। क्या आप फिर से बता सकते हैं?' : "Sorry, I'm having a small technical problem. Could you please say that again?";
+
 export const repeatLine = (hindi: boolean) =>
   hindi ? 'Sorry, क्या आप फिर से बता सकते हैं?' : 'Sorry, could you please say that again?';

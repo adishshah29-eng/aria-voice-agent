@@ -1,3 +1,5 @@
+import { stopIfStalled } from './stall.ts';
+
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
 // In testing, 3.1 kept to our language and honesty rules better than 3.5.
 const MAIN_MODEL = 'gemini-3.1-flash-lite';
@@ -5,6 +7,7 @@ const MAIN_MODEL = 'gemini-3.1-flash-lite';
 const BACKUP_MODEL = 'gemini-3.5-flash-lite';
 const BACKUP_AFTER_MS = 800;
 const GIVE_UP_AFTER_MS = 8000;
+const STALLED_AFTER_MS = 4000;
 
 const MAX_ROUNDS = 4; // A reply can use tools a few times, but never forever.
 
@@ -99,7 +102,7 @@ async function* askGemini({ systemPrompt, history, note, tools, signal }: ReplyO
 
   // The reply arrives as lines of "data: {json}".
   let finishReason: string | undefined;
-  for await (const line of readLines(response.body!)) {
+  for await (const line of readLines(stopIfStalled(response.body!, 'Gemini', STALLED_AFTER_MS))) {
     if (!line.startsWith('data:')) continue;
     const candidate = JSON.parse(line.slice(5)).candidates?.[0];
     finishReason = candidate?.finishReason ?? finishReason;
@@ -108,7 +111,7 @@ async function* askGemini({ systemPrompt, history, note, tools, signal }: ReplyO
   if (finishReason !== 'STOP') console.error('Gemini reply was cut short:', finishReason ?? 'connection ended');
 }
 
-async function* readLines(body: ReadableStream<Uint8Array>) {
+async function* readLines(body: AsyncIterable<Uint8Array>) {
   let buffer = '';
   const decoder = new TextDecoder();
   for await (const chunk of body) {

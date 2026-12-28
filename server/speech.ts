@@ -1,4 +1,7 @@
 import { synthesize, type SpeechStyle } from './sarvam.ts';
+import { stopIfStalled } from './stall.ts';
+
+const STALLED_AFTER_MS = 4000;
 
 interface SpeechEvents {
   onFirstSentence: () => void; // The first sentence has been written.
@@ -45,7 +48,7 @@ async function sendAudio(audio: ReadableStream<Uint8Array>, signal: AbortSignal,
   // Each sample is 2 bytes, but a network chunk can end halfway through one.
   let leftover = Buffer.alloc(0);
   let sent = false;
-  for await (const chunk of audio) {
+  for await (const chunk of stopIfStalled(audio, 'Sarvam', STALLED_AFTER_MS)) {
     signal.throwIfAborted();
     const bytes = Buffer.concat([leftover, chunk]);
     const whole = bytes.length - (bytes.length % 2);

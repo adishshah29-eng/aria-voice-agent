@@ -99,6 +99,8 @@ export type ClientMessage =
 
 export type ServerMessage =
   | { type: 'ready' }
+  // Sent every few seconds, so the page notices if the connection is lost.
+  | { type: 'alive' }
   // The number this call will be saved under.
   | { type: 'call-id'; callId: number }
   | { type: 'status'; status: CallStatus }

@@ -9,6 +9,7 @@ import { useSettings } from './useSettings.ts';
 
 const STATUS_LABELS: Record<PageStatus, string> = {
   idle: 'Not on a call',
+  permission: 'Waiting for your microphone. Choose Allow if your browser asks.',
   connecting: 'Connecting...',
   listening: 'Listening',
   thinking: 'Thinking',
@@ -19,7 +20,7 @@ export function App() {
   const { orders, ordersError, setOrders, reset } = useOrders();
   const { settings, change, reset: resetSettings } = useSettings();
   const history = useCallHistory();
-  const { status, lines, handoff, notice, error, start, end } = useCall(settings, setOrders, history.open);
+  const { status, lines, handoff, notice, muted, error, start, end } = useCall(settings, setOrders, history.open);
 
   return (
     <main>
@@ -31,6 +32,7 @@ export function App() {
         <button type="button" onClick={end}>End Call</button>
       )}
       {notice && <p>{notice}</p>}
+      {muted && status !== 'idle' && <p role="alert">Your microphone is muted, so Aria cannot hear you.</p>}
       {error && <p role="alert">{error}</p>}
 
       {handoff && (

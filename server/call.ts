@@ -3,7 +3,7 @@ import { cleanSettings, DEFAULT_SETTINGS } from '../shared/settings.ts';
 import { VOICE_SAMPLE_RATE, type ClientMessage, type Handoff, type ServerMessage, type TranscriptEntry } from '../shared/types.ts';
 import { openTranscriber } from './deepgram.ts';
 import { streamReply, warmUpGemini, type Message } from './gemini.ts';
-import { checkInLine, farewellLine, goodbyeLine, GREETINGS, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, speaksHindi, systemPrompt, workingLine } from './persona.ts';
+import { checkInLine, farewellLine, goodbyeLine, GREETINGS, isWorkingLine, languageNote, languageSample, repeatLine, saidGoodbye, speaksHindi, systemPrompt, troubleLine, workingLine } from './persona.ts';
 import { cancelledOrderIds, listOrders } from './orders.ts';
 import { recordCall } from './records.ts';
 import { warmUpSarvam } from './sarvam.ts';
@@ -13,6 +13,9 @@ import { createTools } from './tools.ts';
 
 const SILENCE_MS = 8000;
 const MAX_CALL_MS = 10 * 60 * 1000;
+const ALIVE_EVERY_MS = 4000;
+const LOST_AFTER_MS = 12_000;
+const PLAYBACK_GRACE_MS = 5000;
 const BYTES_PER_MS = (VOICE_SAMPLE_RATE * 2) / 1000;
 
 // One thing Aria says, from the first word to the end of its audio.
@@ -39,6 +42,9 @@ export function refuseCall(browser: WebSocket) {
   browser.close();
 }
 
+const missingKeys = () =>
+  ['GEMINI_API_KEY', 'DEEPGRAM_API_KEY', 'SARVAM_API_KEY'].filter((name) => !process.env[name]);
+
 // Runs one call: one browser connection from Start Call to End Call.
 export function handleCall(browser: WebSocket) {
   const history: Message[] = []; // What Gemini sees.
@@ -54,6 +60,8 @@ export function handleCall(browser: WebSocket) {
   let replyCount = 0;
   let checkedIn = false;
   let silenceTimer: NodeJS.Timeout | undefined;
+  let playbackTimer: NodeJS.Timeout | undefined;
+  let geminiFailures = 0; // In a row.
 
   const send = (message: ServerMessage) => {
     if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify(message));
@@ -148,9 +156,37 @@ export function handleCall(browser: WebSocket) {
         return void say(line(fallback), customerStoppedAt, reply.endsCall);
       }
       send({ type: 'reply-sent', reply: reply.id });
+      // The browser says when it has finished playing. If it never does, carry on anyway.
+      const playedFor = Date.now() - (reply.startedAt ?? Date.now());
+      const remaining = Math.max(0, reply.audioBytes / BYTES_PER_MS - playedFor);
+      playbackTimer = setTimeout(() => onPlayed(reply.id), remaining + PLAYBACK_GRACE_MS);
     } catch (error) {
       // An interrupted reply is cancelled on purpose, so that is not a failure.
-      if (current === reply) fail('Aria is having trouble replying right now. Please try again in a minute.', error);
+      if (current !== reply) return;
+      const problem =
+        geminiFailures > 1
+          ? "Aria's AI model is busy or unavailable right now. Please try again in a minute."
+          : "Aria's voice is unavailable right now. Please try again in a minute.";
+      fail(problem, error);
+    }
+  }
+
+  // The first time Gemini fails, Aria apologises and the call goes on.
+  // If it fails twice in a row, the call ends with a clear message.
+  async function* withSecondChance(text: AsyncIterable<string>, signal: AbortSignal) {
+    let said = false;
+    try {
+      for await (const piece of text) {
+        said ||= piece.trim() !== '';
+        yield piece;
+      }
+      geminiFailures = 0;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      geminiFailures++;
+      if (geminiFailures > 1) throw error;
+      console.error('Gemini failed, asking the customer to repeat:', error);
+      yield (said ? ' ' : '') + troubleLine(inHindi());
     }
   }
 
@@ -167,6 +203,7 @@ export function handleCall(browser: WebSocket) {
   // Cancels whatever Aria is thinking or saying, and remembers only what was heard.
   function interrupt() {
     clearTimeout(silenceTimer);
+    clearTimeout(playbackTimer);
     const reply = current;
     if (!reply) return;
     current = null;
@@ -183,6 +220,7 @@ export function handleCall(browser: WebSocket) {
   function onPlayed(id: number) {
     const reply = current;
     if (reply?.id !== id) return; // An older reply that was interrupted.
+    clearTimeout(playbackTimer);
     current = null;
     remember(reply, reply.sentences.map((s) => s.text), false);
     if (reply.endsCall) {
@@ -219,6 +257,14 @@ export function handleCall(browser: WebSocket) {
     void say(line(GREETINGS[settings.language]), null);
   }
 
+  browser.on('error', (error) => console.error('Browser connection error:', error.message));
+
+  const missing = missingKeys();
+  if (missing.length > 0) {
+    const names = missing.join(', ');
+    return fail(`The server is not set up yet. Add ${names} to the .env file and restart it.`, 'Missing keys');
+  }
+
   const transcriber = openTranscriber({
     onReady: () => {
       transcriberReady = true;
@@ -240,8 +286,8 @@ export function handleCall(browser: WebSocket) {
       send({ type: 'status', status: 'thinking' });
       const replySettings = settings; // A change halfway through waits for the next reply.
       void say(
-        (reply) =>
-          streamReply({
+        (reply) => {
+          const text = streamReply({
             systemPrompt: systemPrompt(replySettings),
             history,
             note: () => `${languageNote(lastCustomerText, replySettings)} ${tools.hint()}`,
@@ -251,7 +297,9 @@ export function handleCall(browser: WebSocket) {
             fallbackLine: repeatLine(inHindi()),
             onEndCall: () => (reply.endsCall = 'goodbye'),
             signal: reply.stop.signal,
-          }),
+          });
+          return withSecondChance(text, reply.stop.signal);
+        },
         Date.now() - silenceMs,
         saidGoodbye(text) ? 'goodbye' : null,
       );
@@ -272,10 +320,19 @@ export function handleCall(browser: WebSocket) {
     browser.close();
   }, MAX_CALL_MS);
 
+  // Tells the page we are still here, and hangs up if the page has gone.
+  // A lost connection can otherwise look open for several minutes.
+  let lastHeardFrom = Date.now();
+  const aliveTimer = setInterval(() => {
+    if (Date.now() - lastHeardFrom > LOST_AFTER_MS) browser.terminate();
+    else send({ type: 'alive' });
+  }, ALIVE_EVERY_MS);
+
   warmUpGemini();
   warmUpSarvam();
 
   browser.on('message', (data, isBinary) => {
+    lastHeardFrom = Date.now();
     if (isBinary) {
       transcriber.sendAudio(data as Buffer);
       return;
@@ -294,10 +351,10 @@ export function handleCall(browser: WebSocket) {
     if (message?.type === 'end') browser.close();
     if (message?.type === 'played') onPlayed(message.reply);
   });
-  browser.on('error', (error) => console.error('Browser connection error:', error.message));
   browser.on('close', () => {
     clearTimeout(silenceTimer);
     clearTimeout(callLimit);
+    clearInterval(aliveTimer);
     interrupt(); // Also records the part of an unfinished reply that was heard.
     transcriber.close();
     save().catch((error) => console.error('The call record was not saved:', error));
