@@ -2,7 +2,7 @@
 
 Aria answers customer calls in the browser, by voice, in English, Hindi and Hinglish. She looks up orders, cancels them, answers policy questions and passes difficult calls to a person. The support manager controls how she speaks and sees how every call went.
 
-**Live app:** _link will be added after hosting_
+**Live app:** https://aria-voice-agent-np4z.onrender.com
 
 Why it is built this way: [DECISIONS.md](DECISIONS.md)
 
