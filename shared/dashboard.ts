@@ -1,4 +1,4 @@
-import type { CallListItem } from './types.ts';
+import { gradeOf, type CallListItem } from './types.ts';
 
 // How a call ended, in the order the page shows them.
 export const OUTCOMES = ['RESOLVED', 'HANDED_OFF', 'UNRESOLVED', 'UNKNOWN'] as const;
@@ -56,6 +56,7 @@ export function whyFollowUp({ record, summaryState, quality }: CallListItem): st
   if (record.resolution_status === 'UNRESOLVED') why.push('Not resolved');
   if (record.customer_sentiment === 'NEGATIVE') why.push('Unhappy customer');
   if (quality?.mistakes.some(({ serious }) => serious)) why.push('Aria made a serious mistake');
+  else if (quality && gradeOf(quality.total) === 'Poor') why.push('Poor call quality');
   if (summaryState === 'failed') why.push('No summary, please read it');
   return why;
 }

@@ -55,7 +55,7 @@ export interface CallRecord {
 
 // Something Aria got wrong, with her own words as evidence.
 export interface Mistake {
-  type: 'accuracy' | 'policy';
+  type: 'accuracy' | 'policy' | 'help' | 'smooth';
   serious: boolean;
   entry: number; // Which transcript entry it was in.
   quote: string;
@@ -63,13 +63,24 @@ export interface Mistake {
   marksLost: number;
 }
 
-// Accuracy and policy are worth 50 marks each.
+// How many marks each part of the quality score is worth.
+export const MARKS = { accuracy: 30, policy: 30, help: 25, smooth: 15 } as const;
+
 export interface QualityScore {
   total: number;
   accuracy: number;
   policy: number;
+  // Missing on calls scored before these two were added, when accuracy and
+  // policy were worth 50 each.
+  help?: number;
+  smooth?: number;
+  // Set if a big problem kept the total down, whatever the marks add up to.
+  limit?: { max: number; reason: string } | null;
   mistakes: Mistake[];
 }
+
+export type Grade = 'Good' | 'Needs work' | 'Poor';
+export const gradeOf = (total: number): Grade => (total >= 85 ? 'Good' : total >= 60 ? 'Needs work' : 'Poor');
 
 export interface CallDetails {
   startedAt: string;

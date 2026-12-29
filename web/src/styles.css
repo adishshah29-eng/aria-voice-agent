@@ -1295,6 +1295,24 @@ dd {
   margin-top: 0.4rem;
 }
 
+.record .parts {
+  display: block;
+  margin-top: 0.6rem;
+}
+
+.parts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0;
+}
+
+.parts dd {
+  margin: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .quality li {
   margin-top: 1rem;
   padding: 1rem 1.1rem;

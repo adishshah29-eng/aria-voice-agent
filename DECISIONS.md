@@ -12,7 +12,7 @@
 
 **2. A loop of AI models, not one model.** I had used the free Gemini API in other projects, so I knew its limits run out. If one model is slow, the next one is asked too, and if one has reached its limit, it is skipped. I rejected a single model because one limit could end a customer's call. The trade-off is that the backup models are not all equally good.
 
-**3. A call quality score, not the other Section 4 options.** The whole reason for building Aria is a better customer experience. So every finished call is scored, and the line that lost marks is quoted. If we can measure it, we can fix it. I rejected the outbound COD call and the second brand because they add more calls without telling us if the calls are any good.
+**3. A call quality score, not the other Section 4 options.** The whole reason for building Aria is a better customer experience. So every finished call is scored for true facts, following the rules, helping the customer and a smooth call, and the line that lost marks is quoted. My first version gave every call 100, even bad ones, because it only looked for false statements. So I added a second AI reviewer that judges only from the customer's side. If we can measure it, we can fix it. I rejected the outbound COD call and the second brand because they add more calls without telling us if the calls are any good.
 
 ## What the AI got wrong, and how I caught it
 

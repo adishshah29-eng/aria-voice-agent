@@ -1,4 +1,4 @@
-import type { CallDetails } from '../../shared/types.ts';
+import { gradeOf, type CallDetails } from '../../shared/types.ts';
 
 interface Props {
   details: CallDetails | null;
@@ -21,7 +21,7 @@ export function AfterCall({ details, onOpen }: Props) {
       </div>
       {quality && (
         <p className="score">
-          <strong>{quality.total}</strong> out of 100 for quality
+          <strong>{quality.total}</strong> out of 100, {gradeOf(quality.total).toLowerCase()}
         </p>
       )}
     </section>

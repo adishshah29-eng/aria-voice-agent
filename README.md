@@ -76,7 +76,18 @@ The order, tools and handoff in the record come from our code. Gemini only judge
 
 ## Section 4 option: C, call quality score
 
-It helps the support manager, who can't listen to every call. Each finished call gets a score out of 100, half for accuracy and half for policy, and shows the exact line that lost marks. Gemini finds the mistakes and our code takes away the marks. I chose it because Aria exists to give customers a better experience, and we can only improve that if we can measure it. The scores are shown on a small manager dashboard.
+It helps the support manager, who can't listen to every call. Each finished call gets a score out of 100, and every lost mark shows the exact line that lost it.
+
+| Part | Marks | The question | Who checks it |
+|---|---|---|---|
+| Accuracy | 30 | Was everything she said true? | AI reviewer 1 |
+| Policy | 30 | Did she follow the rules? | AI reviewer 1 |
+| Help | 25 | Did the customer get what they called for? | AI reviewer 2 |
+| Smoothness | 15 | Was it quick, with no repeats or technical problems? | Our code |
+
+The reviewers only find the problems. Our code takes away the marks, so the same problems always cost the same. A big failure also limits the total: one serious mistake means 50 at most, a customer who got no help means 40, and calls with more big problems go down to 30 or 10. A correct "no" under the policy is a good answer, and a customer who hangs up early is not counted against Aria. 85 or more is good, 60 to 84 needs work, and below 60 is poor.
+
+I chose it because Aria exists to give customers a better experience, and we can only improve that if we can measure it. The scores are shown on a small manager dashboard.
 
 ## Where to find things
 
@@ -96,7 +107,7 @@ It helps the support manager, who can't listen to every call. Each finished call
 
 - **Three calls at a time.** The free Gemini limit allows about that many. The next caller is told that Aria is busy.
 - **Reply time depends on Gemini.** In my tests on my own computer, about half the replies started in 1.5 seconds or less and most in under 2 seconds, but some are slower.
-- **The quality score is made by AI,** so it can miss a mistake.
+- **The quality score depends on AI reviewers,** so it can miss a mistake or be too strict. That is why it quotes the line.
 - **No login.** Everyone who opens the app shares the same orders and call history. That is fine for a demo, not for real customers.
 - **The handoff to a person is simulated,** as the brief asks.
 - **Not fully tested yet:** noisy rooms and real phones.

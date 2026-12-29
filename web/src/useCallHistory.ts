@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CallDetails, CallListItem } from '../../shared/types.ts';
 
 const CHECK_EVERY_MS = 1500;
-const STOP_CHECKING_AFTER_MS = 30_000;
+const STOP_CHECKING_AFTER_MS = 60_000;
 
 // Past calls, and the one that is open.
 export function useCallHistory() {

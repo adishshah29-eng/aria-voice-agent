@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Dashboard, Outcome, Timeline } from '../../shared/dashboard.ts';
-import type { CallListItem } from '../../shared/types.ts';
+import { gradeOf, type CallListItem } from '../../shared/types.ts';
 import { readable } from './CallRecord.tsx';
 import { ReasonPicture } from './Illustrations.tsx';
 
@@ -140,15 +140,15 @@ const MOST_SCORES = 24;
 export function QualityChart({ scored, onOpen }: { scored: CallListItem[]; onOpen: (id: number) => void }) {
   const [pointedAt, setPointedAt] = useState<CallListItem | null>(null);
   const shown = scored.slice(-MOST_SCORES);
-  const lostMarks = scored.filter(({ quality }) => quality!.total < 100).length;
+  const notGood = scored.filter(({ quality }) => gradeOf(quality!.total) !== 'Good').length;
   return (
     <>
       <p className="readout">
         {pointedAt
-          ? `${pointedAt.record.call_id} scored ${pointedAt.quality!.total} out of 100`
-          : lostMarks === 0
-            ? `All ${callCount(scored.length)} kept full marks. Choose one to open it.`
-            : `${lostMarks} of ${callCount(scored.length)} lost marks. Choose one to see why.`}
+          ? `${pointedAt.record.call_id} scored ${pointedAt.quality!.total} out of 100, ${gradeOf(pointedAt.quality!.total).toLowerCase()}`
+          : notGood === 0
+            ? `All ${callCount(scored.length)} were good, with 85 or more. Choose one to open it.`
+            : `${notGood} of ${callCount(scored.length)} scored under 85. Choose one to see why.`}
       </p>
       <ol className="columns scores" onPointerLeave={() => setPointedAt(null)}>
         {shown.map((call) => (
@@ -161,7 +161,7 @@ export function QualityChart({ scored, onOpen }: { scored: CallListItem[]; onOpe
               onFocus={() => setPointedAt(call)}
               onBlur={() => setPointedAt(null)}
             >
-              <span className={call.quality!.total < 100 ? 'column lost' : 'column'} style={{ height: `${Math.max(call.quality!.total, 3)}%` }} />
+              <span className={gradeOf(call.quality!.total) !== 'Good' ? 'column lost' : 'column'} style={{ height: `${Math.max(call.quality!.total, 3)}%` }} />
             </button>
           </li>
         ))}
