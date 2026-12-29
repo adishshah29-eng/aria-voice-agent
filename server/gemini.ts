@@ -13,8 +13,10 @@ const MODELS = [
 const JUDGE_MODEL = 'gemini-3.5-flash-lite'; // Reads finished calls. See askForJson.
 const SECOND_TRY_AFTER_MS = 800;
 const THIRD_TRY_AFTER_MS = 2200;
-const LAST_TRY_AFTER_MS = 4000;
+const LAST_TRY_AFTER_MS = 2800;
 const GIVE_UP_AFTER_MS = 8000;
+const SLOW_MS = 1800; // A model slower than this goes to the back of the list for a while.
+const SLOW_FOR_MS = 60_000;
 const STALLED_AFTER_MS = 4000;
 
 const MAX_ROUNDS = 4; // A reply can use tools a few times, but never forever.
@@ -138,7 +140,8 @@ async function startReply(body: string, signal: AbortSignal): Promise<Response> 
     run: async (stop: AbortSignal) => {
       signal.throwIfAborted(); // The customer has started talking again.
       if (afterMs > 0 && isResting(model)) throw new Error(`${model} has reached its limit`);
-      return request(model, body, AbortSignal.any([signal, stop]));
+      const slow = setTimeout(() => slowUntil.set(model, Date.now() + SLOW_FOR_MS), SLOW_MS);
+      return request(model, body, AbortSignal.any([signal, stop])).finally(() => clearTimeout(slow));
     },
   });
   const tries = [ask(best, 0), ask(second, SECOND_TRY_AFTER_MS), ask(best, SECOND_TRY_AFTER_MS), ask(third, THIRD_TRY_AFTER_MS)];
@@ -151,9 +154,14 @@ async function startReply(body: string, signal: AbortSignal): Promise<Response> 
 const restingUntil = new Map<string, number>();
 const isResting = (model: string) => Date.now() < (restingUntil.get(model) ?? 0);
 
+// The free models are sometimes overloaded for minutes. Asking a slow one first
+// would cost every reply that time, so the others go first until it has recovered.
+const slowUntil = new Map<string, number>();
+const isSlow = (model: string) => Date.now() < (slowUntil.get(model) ?? 0);
+
 // The models that can answer now, best first. If all are resting, try them anyway.
 function usableModels() {
-  const ready = MODELS.filter((model) => !isResting(model));
+  const ready = MODELS.filter((model) => !isResting(model)).sort((a, b) => Number(isSlow(a)) - Number(isSlow(b)));
   return (ready.length > 0 ? ready : MODELS) as [string, ...string[]];
 }
 
@@ -179,7 +187,8 @@ async function request(model: string, body: string, signal: AbortSignal): Promis
   throw problem;
 }
 
-const JSON_TIMEOUT_MS = 12_000;
+const JSON_TIMEOUT_MS = 15_000;
+const JSON_ROUNDS_MS = [0, 8000, 20_000]; // How long to wait before each round of tries.
 
 // Asks for one complete answer in a fixed format. Used after a call, when a
 // few seconds do not matter, so the next model is only tried if one fails.
@@ -204,12 +213,16 @@ export async function askForJson(instructions: string, input: string, schema: ob
     return JSON.parse(parts.filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
   };
   let problem: unknown;
-  for (const model of [...usableModels()].sort((a, b) => Number(b === JUDGE_MODEL) - Number(a === JUDGE_MODEL))) {
-    try {
-      return await ask(model);
-    } catch (error) {
-      console.error('Trying the next model:', error);
-      problem = error;
+  // Nobody is waiting on the line for this, so if every model is busy, try them all again.
+  for (const waitMs of JSON_ROUNDS_MS) {
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    for (const model of [...usableModels()].sort((a, b) => Number(b === JUDGE_MODEL) - Number(a === JUDGE_MODEL))) {
+      try {
+        return await ask(model);
+      } catch (error) {
+        console.error('Trying the next model:', error);
+        problem = error;
+      }
     }
   }
   throw problem;

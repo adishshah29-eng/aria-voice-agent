@@ -16,9 +16,12 @@ export function rulesFor(order: Order) {
       : status === 'Shipped' || status === 'Out for Delivery'
         ? 'Cannot be cancelled now, but the customer may refuse it at the door.'
         : `Cannot be cancelled because it is already ${status.toLowerCase()}.`;
-  if (days === null) return { cancellation, return: 'Not delivered, so a return does not apply.' };
+  // Without this, the backup models sometimes made up a refund time.
+  const refund = 'You do not know how long a refund takes. If asked, say so and offer a human.';
+  if (days === null) return { cancellation, refund, return: 'Not delivered, so a return does not apply.' };
   return {
     cancellation,
+    refund,
     return:
       days <= RETURN_DAYS
         ? 'Within the 7-day return window. Allowed only if unopened, unused and in original packaging.'

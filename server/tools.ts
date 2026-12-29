@@ -1,7 +1,7 @@
 import type { Handoff, Order } from '../shared/types.ts';
 import { findOrder, markCancelled } from './orders.ts';
 import { rulesFor } from './policies.ts';
-import { asksToCancel, isClearYes, spokenDigits, spokenOrderId, isOnlyNumbers } from './spoken.ts';
+import { asksToCancel, isClearYes, joinParts, spokenDigits, spokenOrderId, isOnlyNumbers } from './spoken.ts';
 
 const MAX_FAILED_CHECKS = 5;
 
@@ -76,6 +76,7 @@ export function createTools(events: ToolEvents) {
   // The latest order ID and phone digits taken straight from the customer's words.
   let heardOrderId: string | null = null;
   let heardPhone: string | null = null;
+  let beforeThisTurn = { digitsHeard, heardOrderId: null as string | null, heardPhone: null as string | null };
   let checkedPair = ''; // The last pair looked up, so the same one is not suggested twice.
   let awaitingYes: { orderId: string; askedAtTurn: number } | null = null;
 
@@ -177,7 +178,17 @@ export function createTools(events: ToolEvents) {
   return {
     // One handoff is enough. Removing the tool afterwards stops Gemini using it again and again.
     declarations: () => TOOL_DECLARATIONS.filter((tool) => !(handedOff && tool.name === 'transfer_to_human')),
-    // Without this, Gemini sometimes asked again for a number the customer had already given.
+    // Without these two, Gemini sometimes asked again for a number the customer had already given.
+    halfKnown() {
+      if (verified.size > 0) return '';
+      if (heardOrderId && !heardPhone) {
+        return `(The customer has already given order ID ${heardOrderId}. If you need to check who they are, ask only for the last 4 digits of their phone number.)`;
+      }
+      if (heardPhone && !heardOrderId) {
+        return '(The customer has already given the last 4 digits of their phone number. If you need to check who they are, ask only for the order ID.)';
+      }
+      return '';
+    },
     hint() {
       const pair = `${heardOrderId} ${heardPhone}`;
       if (!heardOrderId || !heardPhone || pair === checkedPair || verified.has(heardOrderId)) return '';
@@ -198,14 +209,21 @@ export function createTools(events: ToolEvents) {
       return { orderId: latestOrderId ?? heard, verified: verified.size > 0 };
     },
     // Call this for every customer message, so a "yes" can be matched to the question before it.
-    onCustomerTurn(said: string) {
-      customerTurn++;
-      customerText = said;
-      const digits = spokenDigits(said);
+    // If they paused halfway, `continues` is the first part: "ORD one", then "zero three".
+    onCustomerTurn(said: string, continues = '') {
+      const whole = joinParts(continues, said);
+      if (!continues) customerTurn++;
+      customerText = whole;
+      // Read the number again from the whole message, unless that does not make a full number.
+      const joined = continues !== '' && [3, 4, 7, 10].includes(spokenDigits(whole).length);
+      if (joined) ({ digitsHeard, heardOrderId, heardPhone } = beforeThisTurn);
+      else beforeThisTurn = { digitsHeard, heardOrderId, heardPhone };
+      const digits = spokenDigits(joined ? whole : said);
       digitsHeard += digits + ' ';
       // An order ID has 3 digits and the phone check has 4. People may say both together.
       if (digits.length === 3 || digits.length === 7) heardOrderId = `ORD-${digits.slice(0, 3)}`;
-      if (digits.length === 4 || digits.length === 7) heardPhone = digits.slice(-4);
+      // Some people read out their whole 10-digit number, so its last 4 are used.
+      if ([4, 7, 10].includes(digits.length)) heardPhone = digits.slice(-4);
     },
     // Call this with what the customer heard Aria say. She sometimes asks "are you
     // sure?" before using cancel_order. That counts, or the customer would be asked twice.

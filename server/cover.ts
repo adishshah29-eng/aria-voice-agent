@@ -21,7 +21,7 @@ export async function* coverSlowStart(text: AsyncIterable<string>, line: string,
     };
     if (first === 'slow') yield `${line} `;
     await started;
-    yield* first === 'slow' ? withoutOpeners(answer()) : answer();
+    yield* withoutOpeners(answer(), first === 'slow' ? 'always' : 'before bad news');
   } finally {
     pieces.return?.()?.catch(() => {});
   }
@@ -36,7 +36,8 @@ const LONGEST_OPENER = Math.max(...[...OPENERS].map((opener) => opener.length));
 
 // Drops "Sure!" and "No worries!" from the start of an answer. After "Okay." has
 // already filled the silence, a second opener sounds odd: "Okay. No worries!"
-async function* withoutOpeners(answer: AsyncIterable<string>) {
+// Before bad news it always does: "No worries! I'm sorry, but we can't..."
+async function* withoutOpeners(answer: AsyncIterable<string>, when: 'always' | 'before bad news') {
   let start = ''; // Held back until it is clear whether it is an opener.
   let dropped = '';
   let started = false;
@@ -47,18 +48,21 @@ async function* withoutOpeners(answer: AsyncIterable<string>) {
     }
     start += piece;
     for (let phrase = firstPhrase(start); phrase && isOpener(phrase); phrase = firstPhrase(start)) {
-      dropped = phrase;
+      dropped += phrase;
       start = start.slice(phrase.length);
     }
     if (firstPhrase(start) || start.trim().length > LONGEST_OPENER) {
       started = true;
-      yield capitalized(start);
+      yield when === 'always' || BAD_NEWS.test(start) ? capitalized(start) : dropped + start;
     }
   }
   // If the answer was only an opener, it is still an answer.
-  if (!started) yield start.trim() ? capitalized(start) : dropped.trim();
+  if (started) return;
+  if (when === 'before bad news') yield dropped + start;
+  else yield start.trim() ? capitalized(start) : dropped.trim();
 }
 
+const BAD_NEWS = /^\s*(i['’]m (so |really |very )?(sorry|afraid)|i am (sorry|afraid)|sorry|unfortunately|i can['’]?(no)?t|we can['’]?(no)?t|i don['’]t|माफ|मुझे खेद|मुझे अफ़?सोस)/i;
 const firstPhrase = (text: string) => text.match(/^[^.!?।,]*[.!?।,]+/)?.[0];
 const isOpener = (phrase: string) => OPENERS.has(phrase.normalize('NFC').toLowerCase().replaceAll('’', "'").replace(/[.!?।,]/g, '').trim());
 const capitalized = (text: string) => text.trimStart().replace(/^[a-z]/, (letter) => letter.toUpperCase());

@@ -48,3 +48,11 @@ test('keeps openers that are the whole answer, and words that only look like one
   assert.equal(await slow('No, it cannot be cancelled.'), 'Okay. No, it cannot be cancelled.');
   assert.equal(await slow('It costs', ' 50 rupees'), 'Okay. It costs 50 rupees');
 });
+
+test('never sounds cheerful before bad news', async () => {
+  const quick = (...pieces: string[]) => listen(coverSlowStart(reply(1, ...pieces), 'Okay.', 300));
+  assert.equal(await quick('No worries! ', "I'm sorry, but it can't be returned."), "I'm sorry, but it can't be returned.");
+  assert.equal(await quick('ज़रूर! ', 'माफ़ कीजिए, यह return नहीं हो सकता।'), 'माफ़ कीजिए, यह return नहीं हो सकता।');
+  assert.equal(await quick('Happy to help! ', 'Shipping is 50 rupees.'), 'Happy to help! Shipping is 50 rupees.');
+  assert.equal(await quick('No worries!'), 'No worries!');
+});

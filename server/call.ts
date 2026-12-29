@@ -9,7 +9,7 @@ import { cancelledOrderIds, listOrders } from './orders.ts';
 import { recordCall } from './records.ts';
 import { rememberSpeech, warmUpSarvam } from './sarvam.ts';
 import { speak } from './speech.ts';
-import { requestedLanguage, type SpokenLanguage } from './spoken.ts';
+import { isUnfinished, isWholeQuestion, joinParts, requestedLanguage, type SpokenLanguage } from './spoken.ts';
 import { createCall, saveCancelledOrders } from './store.ts';
 import { createTools } from './tools.ts';
 
@@ -17,8 +17,9 @@ const SILENCE_MS = 8000;
 const MAX_CALL_MS = 10 * 60 * 1000;
 const ALIVE_EVERY_MS = 4000;
 const LOST_AFTER_MS = 12_000;
-const COVER_AFTER_MS = 1000; // How long Aria may think in silence.
+const COVER_AFTER_MS = 800; // How long Aria may think in silence.
 const PLAYBACK_GRACE_MS = 5000;
+const UNFINISHED_WAIT_MS = 1500; // How long to wait for the rest of a sentence.
 const BYTES_PER_MS = (VOICE_SAMPLE_RATE * 2) / 1000;
 
 // One thing Aria says, from the first word to the end of its audio.
@@ -61,6 +62,8 @@ export function handleCall(browser: WebSocket) {
   let lastCustomerText = ''; // Decides which language Aria uses.
   let askedLanguage: SpokenLanguage | null = null; // Unless the customer asked for one.
   let current: Reply | null = null; // What Aria is thinking about or saying now.
+  let unanswered = ''; // What the customer said that Aria has not answered yet.
+  let unfinishedTimer: NodeJS.Timeout | undefined;
   let replyCount = 0;
   let checkedIn = false;
   let silenceTimer: NodeJS.Timeout | undefined;
@@ -228,6 +231,7 @@ export function handleCall(browser: WebSocket) {
     send({ type: 'stop-audio' });
     const heardBytes = (Date.now() - reply.startedAt) * BYTES_PER_MS;
     const heard = reply.sentences.filter((s) => s.startsAtByte < heardBytes).map((s) => s.text);
+    if (heard.some((sentence) => !isWorkingLine(sentence))) unanswered = '';
     remember(reply, heard, true);
     sendReplyText(reply, heard, true);
   }
@@ -238,6 +242,7 @@ export function handleCall(browser: WebSocket) {
     if (reply?.id !== id) return; // An older reply that was interrupted.
     clearTimeout(playbackTimer);
     current = null;
+    unanswered = '';
     remember(reply, reply.sentences.map((s) => s.text), false);
     if (reply.endsCall) {
       const message =
@@ -288,7 +293,9 @@ export function handleCall(browser: WebSocket) {
       greet();
     },
     isComplete: tools.completesNumbers,
+    isQuestion: isWholeQuestion,
     onSpeechStart: () => {
+      clearTimeout(unfinishedTimer);
       checkedIn = false;
       interrupt();
       send({ type: 'status', status: 'listening' });
@@ -296,44 +303,67 @@ export function handleCall(browser: WebSocket) {
     onTurn: (turn, text, final, silenceMs) => {
       send({ type: 'customer', turn, text, final });
       if (!final) return;
+      clearTimeout(unfinishedTimer);
       interrupt();
-      lastCustomerText = languageSample(text, lastCustomerText);
-      askedLanguage = requestedLanguage(text) ?? askedLanguage;
-      history.push({ role: 'user', parts: [{ text }] });
-      transcript.push({ time: new Date().toISOString(), speaker: 'customer', text });
-      tools.onCustomerTurn(text);
-      send({ type: 'status', status: 'thinking' });
+      hear(text);
       const stoppedAt = Date.now() - silenceMs;
-      const onlyHello = transcript.every((entry) => entry.speaker !== 'customer' || isOnlyGreeting(entry.text));
-      if (onlyHello) return void say(line(helloLine(inHindi())), stoppedAt);
-      const customerText = text;
-      const aboutToAct = tools.aboutToAct();
-      const replySettings = settingsForReply(); // A change halfway through waits for the next reply.
-      void say(
-        (reply) => {
-          const text = streamReply({
-            systemPrompt: systemPrompt(replySettings),
-            history,
-            note: () => `${languageNote(lastCustomerText, replySettings)} ${tools.hint()}`,
-            tools: tools.declarations,
-            runTool,
-            fallbackLine: repeatLine(inHindi()),
-            onEndCall: () => (reply.endsCall = 'goodbye'),
-            signal: reply.stop.signal,
-          });
-          const answer = withSecondChance(text, reply);
-          if (saidGoodbye(customerText)) return answer;
-          return aboutToAct
-            ? coverSlowStart(answer, workingLine(inHindi(), reply.id), 0)
-            : coverSlowStart(answer, thinkingLine(inHindi(), reply.id), COVER_AFTER_MS);
-        },
-        stoppedAt,
-        saidGoodbye(text) ? 'goodbye' : null,
-      );
+      // "I want to know if I can" needs its other half before it can be answered.
+      if (isUnfinished(unanswered)) unfinishedTimer = setTimeout(() => answer(stoppedAt), UNFINISHED_WAIT_MS);
+      else answer(stoppedAt);
     },
     onError: (reason) =>
       fail('Speech recognition is unavailable right now. Please try again shortly.', reason),
   });
+
+  // Keeps what the customer said. If they carry on before Aria has answered, both
+  // parts become one message, so she never answers half a sentence.
+  function hear(text: string) {
+    const lastSaid = history.at(-1)?.parts[0];
+    const lastEntry = transcript.at(-1);
+    const continues = unanswered !== '' && lastSaid?.text === unanswered;
+    tools.onCustomerTurn(text, continues ? unanswered : '');
+    if (continues) {
+      unanswered = joinParts(unanswered, text);
+      lastSaid.text = unanswered;
+    } else {
+      unanswered = text;
+      history.push({ role: 'user', parts: [{ text }] });
+    }
+    if (continues && lastEntry?.speaker === 'customer') lastEntry.text = unanswered;
+    else transcript.push({ time: new Date().toISOString(), speaker: 'customer', text });
+    lastCustomerText = languageSample(unanswered, lastCustomerText);
+    askedLanguage = requestedLanguage(unanswered) ?? askedLanguage;
+  }
+
+  function answer(stoppedAt: number) {
+    send({ type: 'status', status: 'thinking' });
+    const onlyHello = transcript.every((entry) => entry.speaker !== 'customer' || isOnlyGreeting(entry.text));
+    if (onlyHello) return void say(line(helloLine(inHindi())), stoppedAt);
+    const customerText = unanswered;
+    const aboutToAct = tools.aboutToAct();
+    const replySettings = settingsForReply(); // A change halfway through waits for the next reply.
+    void say(
+      (reply) => {
+        const text = streamReply({
+          systemPrompt: systemPrompt(replySettings),
+          history,
+          note: () => `${languageNote(lastCustomerText, replySettings)} ${tools.hint()}${tools.halfKnown()}`,
+          tools: tools.declarations,
+          runTool,
+          fallbackLine: repeatLine(inHindi()),
+          onEndCall: () => (reply.endsCall = 'goodbye'),
+          signal: reply.stop.signal,
+        });
+        const answer = withSecondChance(text, reply);
+        if (saidGoodbye(customerText)) return answer;
+        return aboutToAct
+          ? coverSlowStart(answer, workingLine(inHindi(), reply.id), 0)
+          : coverSlowStart(answer, thinkingLine(inHindi(), reply.id), COVER_AFTER_MS);
+      },
+      stoppedAt,
+      saidGoodbye(customerText) ? 'goodbye' : null,
+    );
+  }
 
   async function save() {
     const id = await callId;
@@ -380,6 +410,7 @@ export function handleCall(browser: WebSocket) {
   });
   browser.on('close', () => {
     clearTimeout(silenceTimer);
+    clearTimeout(unfinishedTimer);
     clearTimeout(callLimit);
     clearInterval(aliveTimer);
     interrupt(); // Also records the part of an unfinished reply that was heard.

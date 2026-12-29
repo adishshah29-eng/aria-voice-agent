@@ -4,6 +4,7 @@ import { MIC_SAMPLE_RATE } from '../shared/types.ts';
 const CONNECT_TIMEOUT_MS = 8000;
 // How long a pause must be before we accept a message that is already complete.
 const COMPLETE_AFTER_MS = 500;
+const QUESTION_AFTER_MS = 1000;
 
 interface TranscriberEvents {
   onReady: () => void;
@@ -14,6 +15,8 @@ interface TranscriberEvents {
   // Whether the customer has said all we need, such as 4 phone digits. Deepgram
   // waits about 1.6 seconds after numbers, in case more are coming.
   isComplete: (text: string) => boolean;
+  // Whether this is a whole question. Deepgram can wait 2 seconds or more after one.
+  isQuestion: (text: string) => boolean;
   onError: (reason: string) => void;
 }
 
@@ -30,8 +33,8 @@ export function openTranscriber(events: TranscriberEvents): Transcriber {
     encoding: 'linear16',
     sample_rate: String(MIC_SAMPLE_RATE),
     // How sure Deepgram must be that the customer has finished (default 0.7).
-    // Lower replies sooner but cuts in more often.
-    eot_threshold: '0.5',
+    // Lower replies sooner, but at 0.5 it often cut in halfway through a sentence.
+    eot_threshold: '0.7',
   });
   for (const language of ['en', 'hi']) params.append('language_hint', language);
   for (const term of ['Aria', 'Aura Skincare', 'ORD']) params.append('keyterm', term);
@@ -75,7 +78,9 @@ export function openTranscriber(events: TranscriberEvents): Transcriber {
       const sentSeconds = audioBytes / 2 / MIC_SAMPLE_RATE;
       const lastWordEnd = message.words?.at(-1)?.end ?? sentSeconds;
       const silenceMs = Math.max(0, Math.round((sentSeconds - lastWordEnd) * 1000));
-      const complete = silenceMs >= COMPLETE_AFTER_MS && events.isComplete(message.transcript);
+      const complete =
+        (silenceMs >= COMPLETE_AFTER_MS && events.isComplete(message.transcript)) ||
+        (silenceMs >= QUESTION_AFTER_MS && events.isQuestion(message.transcript));
       if (complete) completedText = words;
       events.onTurn(message.turn_index, message.transcript, complete || message.event === 'EndOfTurn', silenceMs);
     } else if (message.type === 'Error') {

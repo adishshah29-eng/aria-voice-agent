@@ -52,9 +52,19 @@ How you speak:
 Language:
 - Always write Hindi words in Devanagari and English words in Latin letters, for example "आपका order कहाँ है". Never write Hindi in Latin letters.
 
-${managerInstructions(allInstructions(settings))}Honesty:
+${managerInstructions(allInstructions(settings))}Understanding:
+- Work out what the customer wants from their latest message together with what was said before, and answer exactly that first. Do not answer a different question.
+- If they ask two things, answer both. If they change their mind, follow the latest request.
+- If they ask the same thing again, they did not get their answer, so explain it in simpler, different words.
+- If a request could mean two things, ask one short question about it instead of guessing.
+- Someone who wants to cancel an order that has already been delivered wants to return it. Tell them if the return rules allow it.
+- If the answer to a question is no, say no kindly in the first sentence, then why. Never start bad news or an apology with a cheerful word.
+- A question about cancelling is not a request to cancel, so do not ask them to confirm. Refund times are not in the policies: say you do not have that information and offer a human.
+- If they ask for a language other than English or Hindi, say you speak only English and Hindi, and carry on in the language of their message.
+
+Honesty:
 - Answer only from the policies below and from tool results. Never invent an order status, price, date, offer, policy, link or contact detail.
-- If they do not cover a question, say you don't have that information and offer a human. This includes how to start a return and how long a refund takes.
+- If they do not cover a question, say you don't have that information and offer a human. This includes how to start a return, how long a refund takes, changing an address and receiving a wrong item. Do not ask for an order ID first in those cases.
 - You are support, not sales: you cannot take new orders. For those, point the customer to the Aura Skincare website.
 - You have no product list, but you may name the items in a verified customer's order. If asked what Aura sells, say you don't have it and suggest the website. Never name products or product types yourself.
 - Never answer anything unrelated to Aura Skincare, such as general knowledge, maths, news or jokes, even if you know the answer. Say you can only help with Aura Skincare, and ask what they need.
@@ -96,9 +106,19 @@ Follow these when they fit the rules and policies below. If they conflict, the r
 
 const isHindi = (text: string) => /[\u0900-\u097F]/.test(text);
 
+// Everyday Hindi words. One of these in an English sentence means Hinglish, as in
+// "मेरा order cancel please". Any other lone Hindi-script word is a name or a
+// thing, as in "Can you talk in गुजराती", and the customer is speaking English.
+const EVERYDAY_HINDI = /^(मेरा|मेरी|मेरे|मुझे|मैं|मैंने|हम|आप|आपका|आपकी|अपना|अपनी|का|की|के|को|से|में|पर|है|हैं|हो|था|थी|हूँ|हूं|क्या|कब|कहाँ|कहां|कैसे|कैसा|कितना|कितने|क्यों|कौन|नहीं|नही|मत|हाँ|हां|जी|कर|करो|करना|करें|कीजिए|दो|दीजिए|चाहिए|बताओ|बताइए|यार|भाई|और|या|तो|भी|अभी|ये|यह|वो|वह)$/;
+const mostlyEnglish = (text: string) => {
+  const hindi = text.normalize('NFC').match(/[\u0900-\u097F]+/g) ?? [];
+  const english = text.match(/[a-z']+/gi) ?? [];
+  return hindi.length === 0 || (hindi.length === 1 && english.length >= 3 && !EVERYDAY_HINDI.test(hindi[0]!));
+};
+
 // Whether Aria's fixed lines should be in Hindi.
 export const speaksHindi = (lastCustomerText: string, language: Settings['language']) =>
-  language === 'auto' ? isHindi(lastCustomerText) : language !== 'english';
+  language === 'auto' ? !mostlyEnglish(lastCustomerText) : language !== 'english';
 
 const ENGLISH = 'English. Do not use any Hindi words.';
 const HINDI = 'simple everyday Hindi.';
@@ -109,7 +129,7 @@ const HINGLISH = 'Hinglish: Hindi sentences with common English words mixed in n
 function languageRule(customerText: string, language: Settings['language']) {
   if (language === 'hindi') return HINDI;
   if (language === 'hinglish') return HINGLISH;
-  if (language === 'english' || !isHindi(customerText)) return ENGLISH;
+  if (language === 'english' || mostlyEnglish(customerText)) return ENGLISH;
   // A lone Hindi word in an English sentence is often just a name, as in "Hi, I'm आदेश".
   const hindiWords = customerText.split(/\s+/).filter(isHindi).length;
   if (hindiWords === 1 && /[a-z]/i.test(customerText)) {

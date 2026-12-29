@@ -246,3 +246,35 @@ test('reporting damage on a verified order always reaches a human, once', () => 
   assert.equal(handoffs.length, 1);
   assert.deepEqual([handoffs[0]?.customer, handoffs[0]?.orderId], ['Imran Khan', 'ORD-106']);
 });
+
+test('joins an order ID that a pause split in two', () => {
+  const tools = createTools({ onOrdersChanged() {}, onHandoff() {} });
+  tools.onCustomerTurn('My order ID is o r d one.');
+  tools.onCustomerTurn('zero three, and the last four digits are one one seven seven.', 'My order ID is o r d one.');
+  assert.equal(tools.run('get_order_details', { order_id: '', phone_last4: '', purpose: 'other' }).verified, true);
+});
+
+test('remembers one number while waiting for the other', () => {
+  const tools = createTools({ onOrdersChanged() {}, onHandoff() {} });
+  assert.equal(tools.halfKnown(), '');
+  tools.onCustomerTurn('Order ID is ORD one zero three');
+  assert.match(tools.halfKnown(), /ORD-103.*only for the last 4 digits/);
+  tools.onCustomerTurn('one one seven seven');
+  assert.equal(tools.halfKnown(), '');
+});
+
+test('takes the last 4 digits of a whole phone number', () => {
+  const tools = createTools({ onOrdersChanged() {}, onHandoff() {} });
+  tools.onCustomerTurn('ORD one zero three');
+  tools.onCustomerTurn('My number is nine eight seven six five four one one seven seven');
+  assert.match(tools.hint(), /1177/);
+  assert.equal(tools.run('get_order_details', { order_id: '', phone_last4: '9876541177', purpose: 'other' }).verified, true);
+});
+
+test('joins phone digits that a pause split in two', () => {
+  const tools = createTools({ onOrdersChanged() {}, onHandoff() {} });
+  tools.onCustomerTurn('ORD one zero three');
+  tools.onCustomerTurn('one one seven');
+  tools.onCustomerTurn('seven', 'one one seven');
+  assert.equal(tools.run('get_order_details', { order_id: '', phone_last4: '', purpose: 'other' }).verified, true);
+});

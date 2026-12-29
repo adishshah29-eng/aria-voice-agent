@@ -11,11 +11,14 @@ const REPEATS: Record<string, number> = { double: 2, triple: 3, डबल: 2, �
 // "O R D" spelled out, whose "O" would otherwise be heard as a zero.
 const SPELLED_ORD = /\bo[\s.\-]*r[\s.\-]*d\b[\s.\-]*|ord(?=\d)/gi;
 
+// The "four" in "the last four digits are" is not one of the digits.
+const LAST_FOUR = /(last|आखिरी|आख़िरी|लास्ट)\s+(four|4|चार)(?=\s+(digits?|numbers?|अंक|नंबर|of|are|is)(\s|$|[.,]))/gi;
+
 // "one one double seven" -> "1177"
 export function spokenDigits(text: string): string {
   let digits = '';
   let repeat = 1;
-  for (const word of text.normalize('NFC').replace(SPELLED_ORD, ' ').toLowerCase().split(/[\s,.\-–]+/)) {
+  for (const word of text.normalize('NFC').replace(SPELLED_ORD, ' ').replace(LAST_FOUR, ' ').toLowerCase().split(/[\s,.\-–]+/)) {
     if (word in REPEATS) {
       repeat = REPEATS[word]!;
       continue;
@@ -55,6 +58,39 @@ export const asksToCancel = (text: string) =>
   (text.match(/[^.!?।]+\?/g) ?? []).some(
     (question) => /cancel|कैंसल|कैंसिल|रद्द/i.test(question) && !/\b(or|not)\b|n['’]t\b|(^|\s)(या|नहीं|मत)(?=\s|\?)/i.test(question),
   );
+
+// Words and phrases that nobody ends a sentence with, so more must be coming.
+const UNFINISHED = [
+  /\b(and|or|but|because|if|whether|the|an?|my|your|to|of|for|with|from|about)$/i,
+  /\b(if|whether|that|when) (i|you|we|it)( (can|could|should|will|would|is|am|are))?$/i,
+  /\b(id|number|digits|name|problem|question)( (is|are))$/i,
+  /\b(i want|i need|i would like|i'd like|can you|can i|could you|i am|i'm)$/i,
+  /(^|\s)(और|या|लेकिन|क्योंकि|अगर|कि|मेरा|मेरी|मेरे|मुझे|अपना|अपनी|अपने|के)$/,
+];
+
+// Whether the customer seems to have paused in the middle of a sentence, as in
+// "I want to know if I can" or "My order ID is ORD one".
+export function isUnfinished(said: string): boolean {
+  const text = said.normalize('NFC').trim();
+  if (/\?$/.test(text)) return false;
+  const words = text.replace(/[\s.,!।…-]+$/, '');
+  if (UNFINISHED.some((ending) => ending.test(words))) return true;
+  // An order ID has 3 digits, so "ORD one zero" is only part of one.
+  const lastOrd = [...words.matchAll(/\bo[\s.\-]*r[\s.\-]*d\b|\bord(?=\d)/gi)].at(-1);
+  if (!lastOrd) return false;
+  const after = words.slice(lastOrd.index + lastOrd[0].length);
+  return isOnlyNumbers(after) && spokenDigits(after).length < 3;
+}
+
+// Whether this is a whole question, such as "When will I get my refund?"
+export const isWholeQuestion = (said: string) => /\?\s*$/.test(said) && said.trim().split(/\s+/).length >= 4 && !isUnfinished(said.replace(/\?\s*$/, ''));
+
+// Joins what a customer said before and after a pause. The second part
+// sometimes repeats the first, because Deepgram sends the whole turn again.
+export function joinParts(first: string, second: string) {
+  const plain = (text: string) => text.toLowerCase().replace(/[\s.,!?।]+/g, ' ').trim();
+  return first === '' || plain(second).startsWith(plain(first)) ? second : `${first} ${second}`;
+}
 
 export type SpokenLanguage = 'english' | 'hindi' | 'hinglish';
 const LANGUAGE_NAMES: [SpokenLanguage, string][] = [
